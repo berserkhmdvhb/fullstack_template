@@ -395,15 +395,17 @@ runs, never to the metrics port. Every hook object is deleted after a pass and a
 (`tests.enabled=false`). A production render refuses `tests.enabled`.
 
 **In CI** `reusable-kind.yml`, called by `ci.yml` on pull requests behind its path filter, runs this
-on both legs: `scripts/kind-up.sh --node <leg>`, then `scripts/kind-deploy.sh --base <the pull
-request's base commit>`, the scripts `make kind-up` and `make kind-deploy` run, then
-`make kind-shutdown-test` ([graceful shutdown](#workloads-rollout-resources-and-shutdown)), and on the floor leg
-`make kind-migration-test` ([the migration lifecycle](./database.md#proven-on-kind)), and on the newest leg
-`make kind-deploy-env-test` ([the deploy script](./ci-cd.md#proven-on-kind)),
-`make kind-preview-test` ([pull request previews](./ci-cd.md#previews-proven-on-kind)),
-`make kind-admission-test` ([the admission policy](./admission-control.md#proven-on-kind)) and
-`make kind-tracing-redis-test` ([tracing](./backend-architecture.md#tracing) and
-[the Redis rate limit](./security.md#backend-rate-limiting), on a release of its own). It always deletes the
+on both legs, as parallel jobs that each have a cluster and run a group of the suites
+([which job runs which suite, and why](./ci-cd.md#proven-on-kind)). Every job runs
+`scripts/kind-up.sh --node <leg>`, then `scripts/kind-deploy.sh --base <the pull
+request's base commit>`, the scripts `make kind-up` and `make kind-deploy` run. Its suites are `make kind-shutdown-test`
+([graceful shutdown](#workloads-rollout-resources-and-shutdown)), `make kind-migration-test`
+([the migration lifecycle](./database.md#proven-on-kind)), `make kind-deploy-env-test`
+([the deploy script](./ci-cd.md#proven-on-kind)), `make kind-preview-test`
+([pull request previews](./ci-cd.md#previews-proven-on-kind)), `make kind-admission-test`
+([the admission policy](./admission-control.md#proven-on-kind)) and `make kind-tracing-redis-test`
+([tracing](./backend-architecture.md#tracing) and
+[the Redis rate limit](./security.md#backend-rate-limiting), on a release of its own). Each job always deletes its
 cluster at the end, and on a failure prints the cluster's state with the leg's own kubectl. It is
 blocking, behind `CI OK`.
 
