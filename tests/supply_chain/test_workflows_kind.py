@@ -204,7 +204,9 @@ def test_the_job_names_its_leg_and_group_and_the_concurrency_group_names_both() 
 def test_no_step_timeout_exceeds_the_jobs() -> None:
     job = _kind()["timeout-minutes"]
     for step in _kind()["steps"]:
-        assert step.get("timeout-minutes", 0) <= job, step.get("name")
+        if "timeout-minutes" in step:
+            assert isinstance(step["timeout-minutes"], int), step.get("name")
+            assert step["timeout-minutes"] <= job, step.get("name")
 
 
 def test_it_runs_the_scripts_make_runs_and_always_deletes_the_cluster() -> None:
