@@ -36,8 +36,10 @@ jobs:
         # job's list. The legs are those of tools/kind-nodes.tsv, each suite runs in exactly one
         # group of a leg, and the newest leg's groups together run every newest suite (a test
         # checks all three). The floor keeps the suites that differ by Kubernetes version (live,
-        # smoke, shutdown), admission, and the migration lifecycle, which is one sequential run
-        # and sets the floor's wall time.
+        # smoke, shutdown), admission, and the migration lifecycle. Its tests share one release in
+        # sequence and cannot be split; the one test that resets its own state runs alone as the
+        # first-install job. The floor's wait is its slowest job, so trimming other suites would
+        # not shorten it.
         include:
           - leg: floor
             group: compat
