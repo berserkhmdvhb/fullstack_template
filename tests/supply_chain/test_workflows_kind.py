@@ -141,7 +141,7 @@ NEWEST_SUITES_BEFORE_SPLIT = [
     "external-secrets",
     "zap",
 ]
-FLOOR_SUITES = ["live", "smoke", "shutdown", "admission", "migration"]
+FLOOR_SUITES = ["live", "smoke", "shutdown", "admission", "migration", "first-install"]
 # Each suite's step, in the file's order.
 SUITE_STEPS = {
     "live": "Live suites",
@@ -150,6 +150,7 @@ SUITE_STEPS = {
     "csp": "CSP reports",
     "shutdown": "Graceful shutdown",
     "migration": "Migration lifecycle",
+    "first-install": "Failed first install",
     "deploy-env": "Deploy script",
     "drift": "Live drift",
     "previews": "Pull request previews",
@@ -206,6 +207,7 @@ def test_no_step_timeout_exceeds_the_jobs() -> None:
     for step in _kind()["steps"]:
         if "timeout-minutes" in step:
             assert isinstance(step["timeout-minutes"], int), step.get("name")
+            assert not isinstance(step["timeout-minutes"], bool), step.get("name")
             assert step["timeout-minutes"] <= job, step.get("name")
 
 
@@ -382,6 +384,56 @@ def test_the_migration_lifecycle_runs_in_its_own_floor_group_after_the_shutdown_
     assert "tests/k8s/test_graceful_shutdown.py" in shutdown  # not the whole directory
 
 
+FIRST_INSTALL = "test_a_failed_first_install_then_a_retry_succeeds_with_no_manual_cleanup"
+MIGRATIONS_MODULE = "tests/k8s/test_migrations.py"
+
+
+def test_the_failed_first_install_runs_in_its_own_floor_group_after_the_migration_lifecycle() -> (
+    None
+):
+    names = _names()
+    name = next(n for n in names if n.startswith("Failed first install"))
+    step = _step(name)
+    assert step["run"] == "make kind-first-install-test"
+    assert step["if"] == "contains(matrix.suites, 'first-install')"
+    assert step["timeout-minutes"] == 15  # noqa: PLR2004
+    assert "continue-on-error" not in step
+    assert set(step) <= {"name", "if", "timeout-minutes", "run"}, step
+    assert names.index(name) == names.index(_step_named("Migration lifecycle")["name"]) + 1
+    assert _where("first-install") == {("floor", "first-install")}
+    assert [e["suites"] for e in _entries() if e["group"] == "first-install"] == [["first-install"]]
+    groups = [e["group"] for e in _entries() if e["leg"] == "floor"]
+    assert groups.index("first-install") == groups.index("migrations") + 1
+    assert _step_named("Migration lifecycle")["timeout-minutes"] == 20  # noqa: PLR2004
+
+
+def _step_named(prefix: str) -> dict[str, Any]:
+    return next(s for s in _kind()["steps"] if s.get("name", "").startswith(prefix))
+
+
+def test_the_migration_target_deselects_exactly_the_node_the_first_install_target_runs() -> None:
+    """No migration test can be dropped silently: the two targets split the module's tests."""
+    lifecycle = _recipe("kind-migration-test")
+    single = _recipe("kind-first-install-test")
+    deselected = re.findall(r"--deselect (\S+)", lifecycle)
+    ran = re.findall(r"(tests/k8s/test_migrations\.py\S*)", single)
+    assert deselected == [f"{MIGRATIONS_MODULE}::{FIRST_INSTALL}"]
+    assert ran == deselected
+    assert f"{MIGRATIONS_MODULE}\n" not in single
+    assert f"{MIGRATIONS_MODULE} " in lifecycle
+    tree = ast.parse((REPO / MIGRATIONS_MODULE).read_text(encoding="utf-8"))
+    tests = [
+        n.name for n in tree.body if isinstance(n, ast.FunctionDef) and n.name.startswith("test_")
+    ]
+    assert FIRST_INSTALL in tests
+    for recipe in (lifecycle, single):
+        assert "-x" in recipe.split()
+        assert '-o addopts=""' in recipe
+    makefile = (REPO / "Makefile").read_text(encoding="utf-8")
+    assert re.search(r"^\s+kind-.*\bkind-first-install-test\b", makefile, re.MULTILINE)
+    assert '\n\t@echo "  kind-first-install-test ' in makefile
+
+
 def test_the_admission_test_runs_on_each_leg_after_the_shutdown_check() -> None:
     """Blocking, one group of each leg, after the steps that check the main release, before ZAP;
     its own make target."""
@@ -428,6 +480,7 @@ def test_the_registry_tests_have_no_identity_login_or_secret() -> None:
         "Deploy script",
         "Pull request previews",
         "Migration lifecycle",
+        "Failed first install",
         "Live drift",
     ):
         step = _step(next(n for n in _names() if n.startswith(prefix)))

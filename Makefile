@@ -15,7 +15,7 @@
     dev-tools-list dev-tools-outdated dev-tools-upgrade version-check- \
     k8s-apply k8s-delete k8s-build k8s-status k8s-pods k8s-services k8s-port-forward \
     k8s-wait k8s-logs k8s-port-forward-all deploy rebuild-and-roll smoke-test \
-    kind-up kind-deploy kind-down kind-shutdown-test kind-migration-test kind-deploy-env-test kind-drift-test kind-preview-test kind-admission-test \
+    kind-up kind-deploy kind-down kind-shutdown-test kind-migration-test kind-first-install-test kind-deploy-env-test kind-drift-test kind-preview-test kind-admission-test \
     kind-tracing-redis-test kind-external-secrets-test kind-csp-report-test kind-live kind-smoke kind-e2e kind-zap \
     secrets db-backup certs \
     security-local security-build security-tools \
@@ -160,6 +160,7 @@ help::
 	@echo "  kind-down                Delete the kind cluster fst and .local/kind"
 	@echo "  kind-shutdown-test       Delete a backend and a frontend Pod under load on fst: no request may fail"
 	@echo "  kind-migration-test      The migration lifecycle on fst (install, upgrade, rollbacks, failures, TLS)"
+	@echo "  kind-first-install-test  The failed first install and its retry on fst (the one lifecycle test the target above leaves out)"
 	@echo "  kind-deploy-env-test     scripts/ci/deploy-env.sh itself on fst: install, upgrade, rollbacks, failed first install"
 	@echo "  kind-drift-test          The live-drift check on fst: hand edits reported, nothing after a redeploy, read-only identity"
 	@echo "  kind-preview-test        Pull request previews on fst: two deployed, one redeployed, both cleaned up, the deployer fenced"
@@ -669,9 +670,14 @@ kind-shutdown-test:
 	$(PYTHON) -m pytest tests/k8s/test_graceful_shutdown.py -o addopts="" -v -s
 
 # After kind-deploy: tests/k8s/test_migrations.py, the migration lifecycle on a release of its own
-# (one sequence, so it stops at the first failure).
+# (one sequence, so it stops at the first failure). Every test but the failed first install, which resets its
+# own state and runs alone as kind-first-install-test, so CI can run the two as parallel jobs.
 kind-migration-test:
-	$(PYTHON) -m pytest tests/k8s/test_migrations.py -o addopts="" -v -s -x
+	$(PYTHON) -m pytest tests/k8s/test_migrations.py -o addopts="" -v -s -x --deselect tests/k8s/test_migrations.py::test_a_failed_first_install_then_a_retry_succeeds_with_no_manual_cleanup
+
+# After kind-deploy: the one migration test kind-migration-test deselects, on a fresh cluster or after it.
+kind-first-install-test:
+	$(PYTHON) -m pytest tests/k8s/test_migrations.py::test_a_failed_first_install_then_a_retry_succeeds_with_no_manual_cleanup -o addopts="" -v -s -x
 
 # After kind-deploy: tests/k8s/test_deploy_env.py, scripts/ci/deploy-env.sh itself on a release of its
 # own, its images by digest from a throwaway registry (one sequence, so it stops at the first failure).
