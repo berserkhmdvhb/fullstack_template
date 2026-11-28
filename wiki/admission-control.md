@@ -82,7 +82,7 @@ the image, and `ImageValidatingPolicy` is the Kyverno type that reads bundles in
 ## Proven on kind
 
 `make kind-admission-test` ([`tests/k8s/test_admission.py`](../tests/k8s/test_admission.py), after
-`make kind-up`; the kind job runs it on its newest leg, see
+`make kind-up`; the kind job runs it on both legs, see
 [Local cluster (kind)](./infrastructure.md#local-cluster-kind)) installs the Kyverno release pinned in
 `tools/pins.tsv` (`kyverno-chart`, a data row, admission controller only, images by digest:
 [`kyverno-values.yaml`](../deploy/policies/test/kyverno-values.yaml)) and applies the policy's kind
