@@ -151,10 +151,13 @@ The kind job is one definition with a matrix of five jobs. Each runs the shared 
 | Leg | Group | Suites | About (minutes) |
 |---|---|---|---|
 | floor | `compat` | live, smoke, graceful shutdown, admission | 10 |
-| floor | `migrations` | migration lifecycle | 20 |
+| floor | `migrations` | migration lifecycle (every test of its module but the next) | 20 |
+| floor | `first-install` | the failed first install and its retry | - |
 | newest | `live` | live, smoke, Playwright, CSP reports, graceful shutdown, admission, ZAP | 15 |
 | newest | `deploy` | the deploy script, previews | 14 |
 | newest | `operations` | live drift, tracing and Redis, External Secrets | 15 |
+
+**The failed first install is its own job.** It is the last test of the migration module, and it resets its own state first (uninstalls the release if present, deletes the kept Jobs and the database volume, and waits for the database Pod to go), accepting that none exists, so it runs alone on a fresh cluster. `make kind-migration-test` deselects it and `make kind-first-install-test` runs it, and a test keeps the two targets covering the module with nothing dropped.
 
 **The floor is not trimmed.** Its wall time is the migration lifecycle, one sequential, stateful run that cannot be split, so cutting its other suites would not shorten the wait. The shutdown check stays on both legs because the Kubernetes versions are what the legs differ in, and live and smoke are the API and the edge on each version. The floor also runs admission. It does not run the newest-only suites (Playwright, CSP reports, ZAP, the deploy script, previews, drift, tracing and Redis, External Secrets): the browser, HTTP, Helm, NetworkPolicy and operator paths they prove are not changed by the Kubernetes version, and the migration lifecycle runs the deploy script once on the floor.
 

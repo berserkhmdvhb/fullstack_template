@@ -230,8 +230,9 @@ loopback host with `disable` (the Auth Proxy) passes, as in the app.
 `tests/k8s/test_migrations.py` runs the whole lifecycle on the local kind cluster, on a release and namespaces of its own
 (created by the test and removed at the end), deployed as the bootstrap's deployer the way `scripts/kind-deploy.sh`
 deploys (`--wait --wait-for-jobs`). After `make kind-up kind-deploy`, run it with `make kind-migration-test` (it stops
-at the first failure; about 15 minutes); CI runs it on the kind job's floor leg
-([Local cluster (kind)](./infrastructure.md#local-cluster-kind)). In order, it proves:
+at the first failure; it leaves out the last case, the failed first install, which resets its own state and runs
+alone as `make kind-first-install-test`); CI runs the two as parallel jobs of the kind job's floor leg
+([which job runs which suite](./ci-cd.md#proven-on-kind)). In order, it proves:
 
 | Case | What it shows |
 |------|---------------|
