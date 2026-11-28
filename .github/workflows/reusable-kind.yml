@@ -32,11 +32,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The one place that names each job's suites; a step runs when its suite id is in the job's
-        # list. The legs are those of tools/kind-nodes.tsv, each suite runs in exactly one group of a
-        # leg, and the newest leg's groups together run every newest suite (a test checks all three).
-        # The floor keeps the suites that differ by Kubernetes version (live, smoke, shutdown), admission,
-        # and the migration lifecycle, which is one sequential run and sets the floor's wall time.
+        # The one place that names each job's suites; a step runs when its suite id is in the
+        # job's list. The legs are those of tools/kind-nodes.tsv, each suite runs in exactly one
+        # group of a leg, and the newest leg's groups together run every newest suite (a test
+        # checks all three). The floor keeps the suites that differ by Kubernetes version (live,
+        # smoke, shutdown), admission, and the migration lifecycle, which is one sequential run
+        # and sets the floor's wall time.
         include:
           - leg: floor
             group: compat
