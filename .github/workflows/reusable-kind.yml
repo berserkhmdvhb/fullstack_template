@@ -1,8 +1,9 @@
 name: Kind
 
 # Call-only: ci.yml calls it on pull requests. The chart in a real cluster, on each pinned node image of
-# tools/kind-nodes.tsv (the chart's kubeVersion floor and kind's newest): scripts/kind-up.sh and
-# scripts/kind-deploy.sh, the same sequence `make kind-up kind-deploy` runs locally. The images are built
+# tools/kind-nodes.tsv (the chart's kubeVersion floor and kind's newest), in parallel jobs: each leg's
+# suites are split into groups (the matrix below names every job's suites), and every job has a cluster
+# of its own: scripts/kind-up.sh and scripts/kind-deploy.sh, the same sequence `make kind-up kind-deploy` runs locally. The images are built
 # here, into the runner's daemon only (no push, no registry, no cache), through the images job's build
 # path (scripts/ci/build-image.sh); see wiki/infrastructure.md, Local cluster (kind).
 on:
@@ -17,26 +18,41 @@ permissions: {}
 
 jobs:
   kind:
-    name: Kind (${{ matrix.leg }})
+    name: Kind (${{ matrix.leg }}, ${{ matrix.group }})
     runs-on: ubuntu-24.04
-    # The floor leg's steps take about 23 minutes on a workstation (the cluster
-    # and the base-to-HEAD deploy 5, the shutdown check 4 with its limit upgrade and rollback, the
-    # migration lifecycle 14 to 15), so 60 leaves more than twice that for a slower runner, its cold
-    # tool, image and environment installs. The newest leg runs the browser, CSP (1, with its upgrade
-    # and rollback), deploy script (5 to 6), pull request previews (2), tracing and Redis (2),
-    # admission (1) and ZAP (1) steps instead of the migration lifecycle: about 22 minutes by those
-    # steps' own times, plus the frontend and browser installs.
+    # The longest group is the floor's migration lifecycle (about 15 minutes on a workstation, after
+    # the shared setup of about 6): 60 leaves more than twice that for a slower runner and its cold
+    # tool, image and environment installs. The other groups run about 15 minutes in all.
     timeout-minutes: 60
     permissions:
       contents: read
     concurrency:
-      group: kind-${{ github.ref }}-${{ matrix.leg }}
+      group: kind-${{ github.ref }}-${{ matrix.leg }}-${{ matrix.group }}
       cancel-in-progress: true
     strategy:
       fail-fast: false
       matrix:
-        # The legs of tools/kind-nodes.tsv (a test keeps the two equal).
-        leg: [floor, newest]
+        # The one place that names each job's suites; a step runs when its suite id is in the job's
+        # list. The legs are those of tools/kind-nodes.tsv, each suite runs in exactly one group of a
+        # leg, and the newest leg's groups together run every newest suite (a test checks all three).
+        # The floor keeps the suites that differ by Kubernetes version (live, smoke, shutdown), admission,
+        # and the migration lifecycle, which is one sequential run and sets the floor's wall time.
+        include:
+          - leg: floor
+            group: compat
+            suites: [live, smoke, shutdown, admission]
+          - leg: floor
+            group: migrations
+            suites: [migration]
+          - leg: newest
+            group: live
+            suites: [live, smoke, e2e, csp, shutdown, admission, zap]
+          - leg: newest
+            group: deploy
+            suites: [deploy-env, previews]
+          - leg: newest
+            group: operations
+            suites: [drift, tracing-redis, external-secrets]
     env:
       LEG: ${{ matrix.leg }}
       BASE_SHA: ${{ inputs.base-sha }}
@@ -85,13 +101,15 @@ jobs:
       # legs run them (under a minute); Playwright and ZAP exercise the app's browser and HTTP surface, which
       # the version does not change, so only the newest leg runs them (about a minute each on a workstation).
       - name: Live suites (backend and public forwards)
+        if: contains(matrix.suites, 'live')
         timeout-minutes: 10
         run: make kind-live
       - name: Smoke test (public forward)
+        if: contains(matrix.suites, 'smoke')
         timeout-minutes: 5
         run: make kind-smoke
       - name: Install the frontend dependencies
-        if: matrix.leg == 'newest'
+        if: contains(matrix.suites, 'e2e') || contains(matrix.suites, 'csp')
         working-directory: frontend
         run: |
           node scripts/check-pnpm-version.mjs
@@ -99,25 +117,25 @@ jobs:
       # As reusable-live.yml installs it: the version comes from the lockfile because pnpm exec runs the
       # locally installed Playwright.
       - name: Install the Playwright system deps
-        if: matrix.leg == 'newest'
+        if: contains(matrix.suites, 'e2e') || contains(matrix.suites, 'csp')
         timeout-minutes: 22
         working-directory: frontend
         run: bash "$GITHUB_WORKSPACE/scripts/ci/playwright-deps.sh"
       - name: Download the Playwright browser
-        if: matrix.leg == 'newest'
+        if: contains(matrix.suites, 'e2e') || contains(matrix.suites, 'csp')
         timeout-minutes: 5
         working-directory: frontend
         run: bash "$GITHUB_WORKSPACE/scripts/ci/retry.sh" 2 10 130 pnpm exec playwright install chromium
       - name: Frontend live suite (Playwright, public forward)
-        if: matrix.leg == 'newest'
+        if: contains(matrix.suites, 'e2e')
         timeout-minutes: 10
         run: make kind-e2e
       # A real browser's CSP violation reaches the backend's log through the frontend and the WAF, and
       # the WAF's report-route exception stays narrow (tests/k8s/test_csp_report.py; wiki/security.md,
       # CSP Violation Reports). It turns cspReporting on with an upgrade and rolls the release back,
-      # so the steps after it see the release as deployed. Newest leg, with Playwright.
+      # so the steps after it see the release as deployed. Runs with Playwright.
       - name: CSP reports (a browser violation reaches the backend's log, public forward)
-        if: matrix.leg == 'newest'
+        if: contains(matrix.suites, 'csp')
         timeout-minutes: 5
         run: make kind-csp-report-test
       # What it proves: a Pod deletion under load fails no request, through the Service and through the
@@ -126,24 +144,25 @@ jobs:
       # four minutes each (its rate-limit upgrade and rollback included), so a flaky run has two
       # chances to fail the job.
       - name: Graceful shutdown (backend, frontend and backend-behind-WAF Pods deleted under load, no request fails)
+        if: contains(matrix.suites, 'shutdown')
         timeout-minutes: 20
         run: make kind-shutdown-test
       # The migration lifecycle (tests/k8s/test_migrations.py; wiki/database.md, "Proven on kind") on a
       # release and namespaces of its own, created and removed by the test, so it never touches the
-      # release the steps above check, and it runs after them. Floor leg only: about 15 minutes, and
-      # what it proves is Helm's and the Job controller's behaviour at the chart's oldest supported
-      # Kubernetes; the newest leg already carries Playwright and ZAP, so the legs stay about even.
+      # release the steps above check, and it runs after them. Floor leg only, in a group of its
+      # own: about 15 minutes, and what it proves is Helm's and the Job controller's behaviour at the
+      # chart's oldest supported Kubernetes.
       - name: Migration lifecycle (own release; install, upgrades, rollbacks, failures, slow migration, timeouts, TLS, autogenerate)
-        if: matrix.leg == 'floor'
+        if: contains(matrix.suites, 'migration')
         timeout-minutes: 30
         run: make kind-migration-test
       # scripts/ci/deploy-env.sh itself (tests/k8s/test_deploy_env.py; wiki/ci-cd.md, "Proven on kind"):
       # its test-only DEPLOY_ENV=kind, the main release's images pushed to the throwaway registry, on a
       # release and namespaces of its own, removed by the test, so it runs after the steps that check
       # the main release. Newest leg only (5 to 6 minutes on a workstation): the deploy path is Helm's
-      # and the script's, and the floor leg carries the migration lifecycle, which runs it once too.
+      # and the script's, and the floor leg's migration lifecycle runs it once too.
       - name: Deploy script (own release; install, no-op upgrade, failed upgrade and verify rolled back, failed first install and retry)
-        if: matrix.leg == 'newest'
+        if: contains(matrix.suites, 'deploy-env')
         timeout-minutes: 25
         run: make kind-deploy-env-test
       # The live-drift check (tests/k8s/test_drift.py; wiki/ci-cd.md, "Live drift"): deploy-env.sh deploys
@@ -151,7 +170,7 @@ jobs:
       # drift Role (a ServiceAccount token, never printed), after six hand edits and a redeploy. Newest
       # leg only (about 3 minutes on a workstation), after the deploy script test, whose path it shares.
       - name: Live drift (own release; hand edits reported, nothing after a redeploy, read-only identity)
-        if: matrix.leg == 'newest'
+        if: contains(matrix.suites, 'drift')
         timeout-minutes: 15
         run: make kind-drift-test
       # Pull request previews (tests/k8s/test_previews.py; wiki/ci-cd.md, "Pull request previews"):
@@ -160,27 +179,25 @@ jobs:
       # registry, in namespaces of their own, removed by the test. Newest leg only (about 2 minutes
       # on a workstation), after the deploy script test, whose path it shares.
       - name: Pull request previews (own namespaces; two deployed, one redeployed, cleanup, the deployer fenced)
-        if: matrix.leg == 'newest'
+        if: contains(matrix.suites, 'previews')
         timeout-minutes: 15
         run: make kind-preview-test
       # The image admission policy (tests/k8s/test_admission.py; wiki/admission-control.md, "Proven on
       # kind"): the pinned Kyverno, ephemeral keys and a throwaway registry, all removed by the test, and
       # a policy that matches only the test's namespace, so the release above is never judged by it;
-      # it runs after the steps that need that release. Newest leg only (about half a minute on a
-      # workstation once the images are pulled, a minute or two cold): the admission path is
-      # Kyverno's, which the Kubernetes version barely changes, and the floor leg carries the
-      # migration lifecycle.
+      # it runs after the steps that need that release. Both legs (about half a minute on a
+      # workstation once the images are pulled, a minute or two cold).
       - name: Image admission (pinned Kyverno; signed and attested admitted, unsigned, unattested and other-key denied)
-        if: matrix.leg == 'newest'
+        if: contains(matrix.suites, 'admission')
         timeout-minutes: 10
         run: make kind-admission-test
       # Tracing to a throwaway collector and the rate limit in a throwaway Redis, both through the
       # backend's NetworkPolicy (tests/k8s/test_tracing_redis.py; wiki/backend-architecture.md,
       # Tracing, and wiki/security.md, Backend Rate Limiting), on a release and namespaces of its own, removed by the test, so it runs after the steps
       # that need the main release. Newest leg only (about two minutes): NetworkPolicy is the CNI's and
-      # the version does not change it, and the floor leg carries the migration lifecycle.
+      # the version does not change it.
       - name: Tracing and Redis (own release; spans to a collector, the limit shared in Redis, both through the NetworkPolicy)
-        if: matrix.leg == 'newest'
+        if: contains(matrix.suites, 'tracing-redis')
         timeout-minutes: 10
         run: make kind-tracing-redis-test
       # The app Secret from the External Secrets Operator (tests/k8s/test_external_secrets.py;
@@ -189,7 +206,7 @@ jobs:
       # switched to OpenBao; all removed by the test, nothing leaves the runner. Newest leg only (about
       # two minutes): the sync is the operator's, which the Kubernetes version barely changes.
       - name: External Secrets (pinned operator, OpenBao store; the app Secret synced, another namespace refused)
-        if: matrix.leg == 'newest'
+        if: contains(matrix.suites, 'external-secrets')
         timeout-minutes: 15
         run: make kind-external-secrets-test
       # Advisory, last: findings and tool errors warn and never fail the job (continue-on-error and a
@@ -198,7 +215,7 @@ jobs:
       # ZAP container (host network: it reaches the forward on the runner's loopback) is named fst-zap-*.
       - name: ZAP baseline (advisory, public forward)
         id: zap
-        if: matrix.leg == 'newest'
+        if: contains(matrix.suites, 'zap')
         continue-on-error: true
         timeout-minutes: 15
         run: make kind-zap
