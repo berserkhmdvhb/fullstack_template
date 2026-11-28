@@ -45,6 +45,9 @@ jobs:
           - leg: floor
             group: migrations
             suites: [migration]
+          - leg: floor
+            group: first-install
+            suites: [first-install]
           - leg: newest
             group: live
             suites: [live, smoke, e2e, csp, shutdown, admission, zap]
@@ -151,12 +154,19 @@ jobs:
       # The migration lifecycle (tests/k8s/test_migrations.py; wiki/database.md, "Proven on kind") on a
       # release and namespaces of its own, created and removed by the test, so it never touches the
       # release the steps above check, and it runs after them. Floor leg only, in a group of its
-      # own: about 15 minutes, and what it proves is Helm's and the Job controller's behaviour at the
-      # chart's oldest supported Kubernetes.
+      # own, every test of the module but the failed first install: what it proves is Helm's and the
+      # Job controller's behaviour at the chart's oldest supported Kubernetes.
       - name: Migration lifecycle (own release; install, upgrades, rollbacks, failures, slow migration, timeouts, TLS, autogenerate)
         if: contains(matrix.suites, 'migration')
-        timeout-minutes: 30
+        timeout-minutes: 20
         run: make kind-migration-test
+      # The failed first install and its retry (the last test of the same module), on a release of its own
+      # that the test resets itself, so it runs alone on a fresh cluster: a job of its own, in parallel
+      # with the migration lifecycle above, which deselects it.
+      - name: Failed first install (own release; a failed first install is removed, and a retry succeeds with no manual cleanup)
+        if: contains(matrix.suites, 'first-install')
+        timeout-minutes: 15
+        run: make kind-first-install-test
       # scripts/ci/deploy-env.sh itself (tests/k8s/test_deploy_env.py; wiki/ci-cd.md, "Proven on kind"):
       # its test-only DEPLOY_ENV=kind, the main release's images pushed to the throwaway registry, on a
       # release and namespaces of its own, removed by the test, so it runs after the steps that check
