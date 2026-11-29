@@ -371,6 +371,8 @@ edge:
   # name in the host lets many services share one domain. A flagship service may take the apex.
   # Set `api` (`<service>-api[-<env>].<domain>`) only for a backend-only host for clients that
   # are not a browser and need their own rules (rate limit, Access policy); empty renders nothing.
+  # Committed values hold no real domain, so set the `EDGE_API_HOST` variable per environment, not
+  # this key (wiki/cloudflare-setup.md section 9.5).
   hosts:
     root: your-service-name.your-domain.example
     api: ""
