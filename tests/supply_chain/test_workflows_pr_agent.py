@@ -253,7 +253,7 @@ def test_advisory_by_name_and_never_a_required_check() -> None:
 
 def test_one_run_step_the_digest_pinned_image_no_checkout_and_only_the_model_key() -> None:
     step = _review()
-    # A `uses: docker://` step is refused by the allowed-actions policy, which no pattern can open.
+    # A `uses: docker://` step was refused by the allowed-actions policy; two patterns did not help.
     assert "uses" not in step
     assert unpinned_uses(WORKFLOWS / NAME) == []
     assert IMAGE.match(step["env"]["IMAGE"]), step["env"]["IMAGE"]
@@ -275,28 +275,65 @@ def test_the_image_is_written_once_and_the_script_runs_that_variable() -> None:
     assert re.search(r"^\s*docker run --rm\b", run, re.MULTILINE)
 
 
+def test_the_run_step_starts_strict() -> None:
+    assert _review()["run"].startswith("set -euo pipefail\n")
+
+
 def test_the_run_step_passes_secrets_by_name_only_and_has_no_expression() -> None:
     step = _review()
     run = step["run"]
     assert "${{" not in run
     flags = re.findall(r"-e\s+(\S+)", run)
     # Names alone are copied from the step's environment; a value would sit on the command line.
-    for name in ("GITHUB_TOKEN", "ANTHROPIC.KEY"):
-        assert name in flags
-        assert f"{name}=" not in run
+    assert [f for f in flags if "=" in f] == ["GITHUB_EVENT_PATH=/github/event.json"]
+    assert "ANTHROPIC.KEY" in flags
+    assert "ANTHROPIC.KEY=" not in run
     settings = {k for k in step["env"] if k.startswith("github_action_config.")}
     assert settings == {
         "github_action_config.auto_review",
         "github_action_config.auto_describe",
         "github_action_config.auto_improve",
     }
-    for name in settings:
-        assert name in flags
-    # Every name passed bare exists in the step's environment or the runner's own.
-    bare = [f for f in flags if "=" not in f]
-    assert set(bare) - set(step["env"]) <= {"GITHUB_EVENT_NAME", "GITHUB_ACTIONS"}
-    assert "GITHUB_EVENT_NAME" in bare
-    assert "GITHUB_ACTIONS" in bare
+    assert settings <= set(flags)
+    # Every GITHUB_* and RUNNER_* variable follows, by name, in one array built from `compgen -e`.
+    assert 'names+=(-e "${name}")' in run
+    assert "compgen -e | grep -E '^(GITHUB|RUNNER)_'" in run
+    assert '"${names[@]}"' in run
+    # The explicit event path comes after the array, so it wins over the host's value.
+    assert run.index('"${names[@]}"') < run.index("-e GITHUB_EVENT_PATH=")
+
+
+def test_the_run_step_hands_docker_every_github_and_runner_name_never_a_value(
+    tmp_path: Path,
+) -> None:
+    stub = tmp_path / "bin"
+    stub.mkdir()
+    docker = stub / "docker"
+    docker.write_text(f'#!{BASH}\nprintf "%s\\n" "$@" > "{tmp_path}/args"\n', encoding="utf-8")
+    docker.chmod(0o755)
+    env = {
+        "PATH": f"{stub}:{os.environ['PATH']}",
+        "IMAGE": "img",
+        "GITHUB_EVENT_PATH": "/host/event.json",
+        "GITHUB_TOKEN": "sentinel-value",
+        "GITHUB_REPOSITORY": "o/r",
+        "RUNNER_TEMP": "/t",
+        "OTHER": "x",
+    }
+    done = subprocess.run(
+        [BASH, "-c", _review()["run"]], env=env, capture_output=True, text=True, check=False
+    )
+    assert done.returncode == 0, done.stderr
+    args = (tmp_path / "args").read_text(encoding="utf-8").split("\n")
+    for name in ("GITHUB_TOKEN", "GITHUB_REPOSITORY", "RUNNER_TEMP"):
+        assert args[args.index(name) - 1] == "-e"
+    assert "OTHER" not in args
+    assert not any("sentinel-value" in a for a in args)
+    # The override is the last value for the name, so it wins over the host path.
+    assert [a for a in args if a.startswith("GITHUB_EVENT_PATH=")] == [
+        "GITHUB_EVENT_PATH=/github/event.json"
+    ]
+    assert args.index("GITHUB_EVENT_PATH") < args.index("GITHUB_EVENT_PATH=/github/event.json")
 
 
 def test_the_run_step_mounts_the_event_file_read_only_and_points_the_runner_at_it() -> None:

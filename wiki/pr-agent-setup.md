@@ -166,8 +166,8 @@ that pins them with them. Accept that an issue's author can then steer the revie
 > **Do now.**
 
 The repository's allowed-actions policy (**Settings → Actions → General**, set by the settings script) refuses a
-`uses: docker://` step, and no allow-list pattern can open it: GitHub saves a `docker://` pattern, then lists it in its
-own refusal. The `review` job's one step is therefore a `run:` step that starts the digest-pinned image with
+`uses: docker://` step. Two patterns were tried, `pragent/pr-agent@*` and `docker://pragent/pr-agent:*`, and neither
+allowed it. The `review` job's one step is therefore a `run:` step that starts the digest-pinned image with
 `docker run`; a `run:` step is not an action, so no allow-list entry is needed. If you added a `pragent` or `docker://`
 entry by hand, remove it.
 

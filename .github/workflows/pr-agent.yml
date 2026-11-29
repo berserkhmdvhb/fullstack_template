@@ -21,8 +21,8 @@ name: PR-Agent
 # - Nothing is checked out: PR-Agent reads the diff through the API and its settings (.pr_agent.toml) from the
 #   default branch, so no pull request code is fetched or run.
 # Pin: the image, by tag and digest, is what runs, started by `docker run` from a `run:` step. A
-# `uses: docker://` step is refused by the repository's allowed-actions policy, which no pattern can allow,
-# and the upstream action only builds `FROM pragent/pr-agent:github_action`, a rolling tag. Renovate moves the
+# `uses: docker://` step was refused by the repository's allowed-actions policy, and neither `pragent/pr-agent@*`
+# nor `docker://pragent/pr-agent:*` allowed it, hence the `run:` step. The upstream action only builds `FROM pragent/pr-agent:github_action`, a rolling tag. Renovate moves the
 # tag and digest in `IMAGE`, and the provenance line below with them (renovate.json5).
 # The image corresponds to release v0.50.0, commit e673a02076ce09a4726c3d0c3cc85780e59ca52b.
 on:
@@ -127,18 +127,21 @@ jobs:
           github_action_config.auto_describe: "true"
           github_action_config.auto_improve: "false"
         # `-e NAME` copies a value from this step's environment, so no value is on the command line (dotted names
-        # are valid for Docker, not for a shell). The runner also reads the event name and file, and
-        # GITHUB_ACTIONS to recognise its own comments; it takes the repository from the event file.
+        # are valid for Docker, not for a shell; `compgen -e` cannot list them, so they are named). Every GITHUB_* and
+        # RUNNER_* variable goes in too, as the old `docker://` step passed them; the event file is mounted
+        # and GITHUB_EVENT_PATH points at the mount, after the loop so it wins.
         run: |
           set -euo pipefail
+          names=()
+          while IFS= read -r name; do
+            names+=(-e "${name}")
+          done < <(compgen -e | grep -E '^(GITHUB|RUNNER)_' || true)
           docker run --rm \
-            -e GITHUB_TOKEN \
+            "${names[@]}" \
             -e ANTHROPIC.KEY \
             -e github_action_config.auto_review \
             -e github_action_config.auto_describe \
             -e github_action_config.auto_improve \
-            -e GITHUB_EVENT_NAME \
-            -e GITHUB_ACTIONS \
             -e GITHUB_EVENT_PATH=/github/event.json \
             -v "${GITHUB_EVENT_PATH}:/github/event.json:ro" \
             "${IMAGE}"
