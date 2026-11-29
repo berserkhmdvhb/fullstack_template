@@ -78,6 +78,12 @@ async def test_the_routes_are_absent_when_docs_are_off(path: str) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/docs", "/openapi.json"])
+async def test_the_old_root_paths_are_not_served_by_default(path: str) -> None:
+    assert (await _get(path)).status_code == HTTPStatus.NOT_FOUND
+
+
+@pytest.mark.asyncio
 async def test_the_pages_are_not_in_the_openapi_document() -> None:
     paths = (await _get("/api/openapi.json")).json()["paths"]
     assert not [p for p in paths if p.startswith("/api/docs")]

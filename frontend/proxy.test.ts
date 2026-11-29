@@ -79,6 +79,26 @@ describe('the docs page', () => {
     },
   );
 
+  it.each(['/api/docsx', '/api/docsx/x.svg', '/api/openapi.jsonx'])(
+    '%s looks like the docs but stays with the frontend and its page policy',
+    (path) => {
+      const response = run(path);
+      expect(response.headers.get('x-middleware-rewrite')).toBeNull();
+      expect(response.headers.get('Content-Security-Policy')).toContain("default-src 'self'");
+    },
+  );
+
+  // The proxy matches paths case-sensitively: a letter-case variant is a frontend path with the page
+  // policy, not the backend's docs page (this pins today's behaviour).
+  it.each(['/API/docs', '/Api/docs/init.js', '/API/openapi.json'])(
+    '%s is not proxied and gets the page policy',
+    (path) => {
+      const response = run(path);
+      expect(response.headers.get('x-middleware-rewrite')).toBeNull();
+      expect(response.headers.get('Content-Security-Policy')).toContain("default-src 'self'");
+    },
+  );
+
   it.each(['/api/docs', '/api/docs/init.js'])('%s gets no reporting header either', (path) => {
     vi.stubEnv('CSP_REPORTING_ENABLED', 'true');
     expect(run(path).headers.get('Reporting-Endpoints')).toBeNull();
