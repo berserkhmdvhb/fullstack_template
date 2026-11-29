@@ -41,6 +41,6 @@ deploys dev and qa, never production, and its images do not move `latest`.
   [post-release checks](../../../../wiki/releasing.md#post-release).
 - [Versioning](../../../../wiki/versioning.md): how the version is derived from the tag.
 - [The release GitHub App](../../../../wiki/github-repository-settings.md#the-release-github-app): its one-time setup.
-- [Release notes template](../../../../wiki/release-notes-template.md) and [Changelog](../../../../wiki/changelog.md).
+- [Release notes template](../../../../wiki/release-notes-template.md) and [Changelog](../../../../CHANGELOG.md).
 - Decisions: [the release flow](../../../../wiki/adr/0023-release-flow.md) and
   [the signed chart](../../../../wiki/adr/0024-signed-chart-from-its-own-workflow.md).

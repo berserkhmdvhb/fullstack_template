@@ -12,7 +12,7 @@ locally is in [Testing](./testing.md#postgresql-contract-tests-and-the-two-gates
   [`build_api_router`](../src/your_service_name/backend/api/__init__.py)), or keep the old behaviour, mark it
   deprecated, give notice, and remove it only after the sunset date.
 - **Notice.** Deprecate first, set a sunset date at least one release cycle later, and say so in the
-  [changelog](./changelog.md). A deprecated route keeps working and keeps its behaviour; only headers change.
+  [changelog](../CHANGELOG.md). A deprecated route keeps working and keeps its behaviour; only headers change.
 - **The gate.** The `api-compat` job runs [oasdiff](https://github.com/oasdiff/oasdiff) on every pull request,
   comparing the committed snapshot `frontend/lib/api/openapi.json` with the base's (the first parent of the merge
   commit the job checks out, which GitHub rebuilds on the current base branch), and fails on any

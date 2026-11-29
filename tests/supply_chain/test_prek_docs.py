@@ -11,7 +11,7 @@ import pytest
 pytestmark = pytest.mark.tree_wide
 ROOT = Path(__file__).resolve().parent.parent.parent
 # Where the word may stay: the released history, and the ADR that weighs the old runner.
-ALLOWED = {"wiki/changelog.md", "wiki/adr/0044-prek-for-git-hooks.md"}
+ALLOWED = {"CHANGELOG.md", "wiki/adr/0044-prek-for-git-hooks.md"}
 # The assessment names the old runner as what prek replaced; it may not tell a reader to use it.
 HISTORY = {"wiki/tooling-assessment.md"}
 WORD = re.compile(r"pre-commit(?!-config)", re.IGNORECASE)

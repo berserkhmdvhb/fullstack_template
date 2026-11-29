@@ -154,7 +154,7 @@ def test_every_documented_upgrade_and_rollback_carries_both_flags() -> None:
     ).stdout.split()
     seen = 0
     for name in files:
-        if name == "wiki/changelog.md":
+        if name == "CHANGELOG.md":
             continue
         for call in doc_calls((REPO / name).read_text(encoding="utf-8")):
             seen += 1

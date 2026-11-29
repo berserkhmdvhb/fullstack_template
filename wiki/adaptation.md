@@ -126,7 +126,7 @@ copy's deploy guard still refuses each until you set your provider's issuer and 
 - the adapter and its tests (`infra/adapt`, its two test files): they hold the forms they replace;
 - the pages that explain the placeholder: `README.md`, `CONTRIBUTING.md`, `CONVENTIONS.md`, `AGENTS.md`, `agent/`, this
   page, [Template upgrades](./template-upgrades.md) (its steps rename an upstream merge), the generic-names decision
-  record and the [changelog](./changelog.md), a record of the template's own releases.
+  record and the [changelog](../CHANGELOG.md), a record of the template's own releases.
 
 Every other wiki page documents the adopter's service, so it is stamped like the code: its commands, names and links
 follow the rename. A guard that must still recognise the template's placeholder after adoption (the chart's

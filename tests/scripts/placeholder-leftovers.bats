@@ -69,7 +69,7 @@ commit_all() {
   echo "OLD=$OLD" > "$R/infra/adapt/adopt.conf"
   echo "# $OLD" > "$R/infra/security/local/tests/adapt.bats"
   echo "use $OLD" > "$R/README.md"
-  echo "renamed from $OLD" > "$R/wiki/changelog.md"
+  echo "renamed from $OLD" > "$R/CHANGELOG.md"
   commit_all
   cd "$R"
   run bash "$SCRIPT"
