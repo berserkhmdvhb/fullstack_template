@@ -280,7 +280,7 @@ def test_every_tool_download_retries_and_times_out() -> None:
 
 
 def test_the_nested_actions_check_retries_and_times_out() -> None:
-    # It fetches action.yml files: a flaky mirror must not fail the pins job on one try, a stall must not hang it.
+    # A flaky mirror must not fail the pins job on one try, and a stall must not hang it.
     text = (REPO / "scripts" / "ci" / "nested-actions-check.sh").read_text().replace("\\\n", " ")
     lines = [line for line in text.splitlines() if "curl " in line and "$(" in line]
     assert lines
