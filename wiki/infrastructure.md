@@ -325,6 +325,7 @@ make kind-deploy                 # the full sequence below; KIND_BASE=<ref> adds
                                  # (a commit id, branch or tag; no ~ or ^)
 make kind-shutdown-test         # after kind-deploy: Pods deleted under load fail no request (Workloads, below)
 make kind-migration-test        # after kind-deploy: the migration lifecycle on a release of its own (database.md)
+make kind-first-install-test    # its last case, a failed first install and its retry, alone (database.md)
 make kind-deploy-env-test       # after kind-deploy: scripts/ci/deploy-env.sh itself on a release of its own (ci-cd.md)
 make kind-preview-test          # after kind-deploy: pull request previews in namespaces of their own (ci-cd.md)
 make kind-admission-test        # after kind-up: the image admission policy with its own Kyverno (admission-control.md)
@@ -395,17 +396,20 @@ runs, never to the metrics port. Every hook object is deleted after a pass and a
 (`tests.enabled=false`). A production render refuses `tests.enabled`.
 
 **In CI** `reusable-kind.yml`, called by `ci.yml` on pull requests behind its path filter, runs this
-on both legs: `scripts/kind-up.sh --node <leg>`, then `scripts/kind-deploy.sh --base <the pull
-request's base commit>`, the scripts `make kind-up` and `make kind-deploy` run, then
-`make kind-shutdown-test` ([graceful shutdown](#workloads-rollout-resources-and-shutdown)), and on the floor leg
-`make kind-migration-test` ([the migration lifecycle](./database.md#proven-on-kind)), and on the newest leg
-`make kind-deploy-env-test` ([the deploy script](./ci-cd.md#proven-on-kind)),
-`make kind-preview-test` ([pull request previews](./ci-cd.md#previews-proven-on-kind)),
-`make kind-admission-test` ([the admission policy](./admission-control.md#proven-on-kind)) and
-`make kind-tracing-redis-test` ([tracing](./backend-architecture.md#tracing) and
-[the Redis rate limit](./security.md#backend-rate-limiting), on a release of its own). It always deletes the
-cluster at the end, and on a failure prints the cluster's state with the leg's own kubectl. It is
-blocking, behind `CI OK`.
+on both legs, as parallel jobs that each have a cluster and run a group of the suites
+([which job runs which suite, and why](./ci-cd.md#proven-on-kind)). Every job runs
+`scripts/kind-up.sh --node <leg>`, then `scripts/kind-deploy.sh --base <the pull
+request's base commit>`, the scripts `make kind-up` and `make kind-deploy` run, and then only its group's
+suites. The suites are split across the jobs as that table shows: `make kind-shutdown-test`
+([graceful shutdown](#workloads-rollout-resources-and-shutdown)), `make kind-migration-test` and
+`make kind-first-install-test` ([the migration lifecycle](./database.md#proven-on-kind)), `make kind-deploy-env-test`
+([the deploy script](./ci-cd.md#proven-on-kind)), `make kind-preview-test`
+([pull request previews](./ci-cd.md#previews-proven-on-kind)), `make kind-admission-test`
+([the admission policy](./admission-control.md#proven-on-kind)) and `make kind-tracing-redis-test`
+([tracing](./backend-architecture.md#tracing) and
+[the Redis rate limit](./security.md#backend-rate-limiting), on a release of its own). Each job always
+deletes its cluster at the end, and on a failure prints the cluster's state with the leg's own kubectl.
+It is blocking, behind `CI OK`.
 
 **The suites against the release.** Between the deploy and the shutdown check, so they see the release as
 deployed, the job runs the repository's own suites through `scripts/ci/kind-forward.sh`. As the deployer

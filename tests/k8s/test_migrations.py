@@ -2,7 +2,8 @@
 """
 The database-migration lifecycle on the kind cluster fst (wiki/database.md, "Proven on kind").
 
-Run with ``make kind-migration-test`` after ``make kind-up kind-deploy``; ``make test`` never
+Run with ``make kind-migration-test`` (every test but the last) and ``make kind-first-install-test``
+(the last one, alone) after ``make kind-up kind-deploy``; ``make test`` never
 collects it (tests/conftest.py ignores tests/k8s). It talks to fst only, through
 .local/kind/kubeconfig, and refuses any other context. It installs a release of its own
 (``RELEASE`` in ``NAMESPACE`` and its database namespace, bootstrapped as cluster admin and
@@ -913,8 +914,10 @@ def test_a_failed_first_install_then_a_retry_succeeds_with_no_manual_cleanup(
     --rollback-on-failure uninstalls the release at the timeout, leaving the Failed Job (resource-
     policy keep), whose logs the report prints. The retry, the same deploy without the failure,
     deletes that Job itself (migration_job_purge_failed: no deployed revision) and installs
-    revision 1, whose Job migrates the untouched database. Nothing is removed by hand in between."""
-    _run([*cluster.helm, "uninstall", RELEASE, "-n", NAMESPACE, "--wait"])
+    revision 1, whose Job migrates the untouched database. Nothing is removed by hand in between.
+    The reset accepts an absent release, Jobs, volume and Pod, so it also runs alone on a fresh
+    cluster (``make kind-first-install-test``; ``make kind-migration-test`` deselects it)."""
+    _run([*cluster.helm, "uninstall", RELEASE, "-n", NAMESPACE, "--wait", "--ignore-not-found"])
     cluster.app("delete", "jobs", "-l", f"app.kubernetes.io/instance={RELEASE}", "--wait")
     _wait("the PostgreSQL Pod to be gone", lambda: not cluster.db.get("pod", DB_POD), 180)
     cluster.db("delete", "pvc", "-l", f"app.kubernetes.io/instance={RELEASE}", "--wait")

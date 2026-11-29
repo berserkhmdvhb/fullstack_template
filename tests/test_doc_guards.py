@@ -5,6 +5,8 @@
   is the one that works.
 - No numbered list skips a number (1, 2, 4): a lost step reads as a complete list. A list that a
   code fence or a heading interrupts starts again, and so does one that restarts at 1.
+- Every markdown table has as many cells in each row and its delimiter as in its header (a pipe
+  inside backticks or escaped does not count): a short delimiter row makes the table render as text.
 """
 
 from __future__ import annotations
@@ -69,6 +71,39 @@ def list_gaps(text: str) -> list[str]:
     return gaps
 
 
+CODE = re.compile(r"(`+).+?\1")
+DELIMITER = re.compile(r"^\|[\s:|-]+\|$")
+
+
+def _cells(line: str) -> int:
+    bare = CODE.sub("", line.strip()).replace("\\|", "")
+    return bare.removeprefix("|").removesuffix("|").count("|") + 1
+
+
+def table_gaps(text: str) -> list[str]:
+    """Rows whose cell count differs from their table's header (a table starts at a `|` line
+    followed by a delimiter row)."""
+    gaps: list[str] = []
+    lines = text.splitlines()
+    fenced = False
+    header = 0
+    for n, line in enumerate(lines, 1):
+        if FENCE.match(line):
+            fenced = not fenced
+            header = 0
+            continue
+        row = line.strip()
+        if fenced or not row.startswith("|"):
+            header = 0
+            continue
+        if not header:
+            nxt = lines[n].strip() if n < len(lines) else ""
+            header = _cells(row) if DELIMITER.match(nxt) else 0
+        elif _cells(row) != header:
+            gaps.append(f"line {n}: {_cells(row)} cells, the header has {header}")
+    return gaps
+
+
 DOCS = docs()
 
 
@@ -88,6 +123,24 @@ def test_no_doc_execs_a_shell_or_a_tool_into_an_app_pod(doc: Path) -> None:
 @pytest.mark.parametrize("doc", DOCS, ids=lambda p: p.relative_to(ROOT).as_posix())
 def test_no_numbered_list_skips_a_number(doc: Path) -> None:
     assert list_gaps(doc.read_text("utf-8")) == [], doc.name
+
+
+@pytest.mark.parametrize("doc", DOCS, ids=lambda p: p.relative_to(ROOT).as_posix())
+def test_every_table_row_has_the_headers_cell_count(doc: Path) -> None:
+    assert table_gaps(doc.read_text("utf-8")) == [], doc.name
+
+
+def test_the_table_matcher_flags_a_short_delimiter_and_ignores_code_pipes() -> None:
+    assert table_gaps("| a | b | c |\n|---|---|\n| 1 | 2 | 3 |\n") == [
+        "line 2: 2 cells, the header has 3"
+    ]
+    assert table_gaps("| a | b |\n|---|---|\n| 1 | 2 | 3 |\n") == [
+        "line 3: 3 cells, the header has 2"
+    ]
+    assert table_gaps("| a | b |\n|---|---|\n| `x | y` | 2 \\| z |\n") == []
+    assert table_gaps("| a | b |\n|---|---|\n| 1 | 2 |\n\n| c |\n|---|\n| 1 |\n") == []
+    assert table_gaps("```\n| a | b |\n|---|\n```\n") == []
+    assert table_gaps("| only a line | with pipes |\n") == []
 
 
 def test_the_exec_matcher_flags_app_pods_only() -> None:

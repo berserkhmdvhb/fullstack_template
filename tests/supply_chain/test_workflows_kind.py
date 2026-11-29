@@ -113,9 +113,102 @@ def test_a_checkout_that_keeps_its_token_is_not_hardened() -> None:
     assert "persist-credentials" not in upload["with"]
 
 
+def _entries() -> list[dict[str, Any]]:
+    return cast("list[dict[str, Any]]", _kind()["strategy"]["matrix"]["include"])
+
+
+def _leg_suites(leg: str) -> list[str]:
+    return [x for e in _entries() if e["leg"] == leg for x in e["suites"]]
+
+
+def _where(suite: str) -> set[tuple[str, str]]:
+    """The (leg, group) pairs whose suites include this one."""
+    return {(e["leg"], e["group"]) for e in _entries() if suite in e["suites"]}
+
+
+# The newest leg's suites before the split.
+NEWEST_SUITES_BEFORE_SPLIT = [
+    "live",
+    "smoke",
+    "e2e",
+    "csp",
+    "shutdown",
+    "deploy-env",
+    "drift",
+    "previews",
+    "admission",
+    "tracing-redis",
+    "external-secrets",
+    "zap",
+]
+FLOOR_SUITES = ["live", "smoke", "shutdown", "admission", "migration", "first-install"]
+# Each suite's step, in the file's order.
+SUITE_STEPS = {
+    "live": "Live suites",
+    "smoke": "Smoke test",
+    "e2e": "Frontend live suite",
+    "csp": "CSP reports",
+    "shutdown": "Graceful shutdown",
+    "migration": "Migration lifecycle",
+    "first-install": "Failed first install",
+    "deploy-env": "Deploy script",
+    "drift": "Live drift",
+    "previews": "Pull request previews",
+    "admission": "Image admission",
+    "tracing-redis": "Tracing and Redis",
+    "external-secrets": "External Secrets",
+    "zap": "ZAP baseline",
+}
+
+
 def test_one_leg_per_pinned_node_image() -> None:
-    assert _kind()["strategy"]["matrix"]["leg"] == _legs()
+    assert {e["leg"] for e in _entries()} == set(_legs())
+    assert "leg" not in _kind()["strategy"]["matrix"]
     assert _kind()["strategy"]["fail-fast"] is False
+    for entry in _entries():
+        assert set(entry) == {"leg", "group", "suites"}, entry
+
+
+def test_the_newest_groups_run_every_newest_suite_each_in_exactly_one_group() -> None:
+    suites = _leg_suites("newest")
+    assert sorted(suites) == sorted(NEWEST_SUITES_BEFORE_SPLIT)
+    assert len(suites) == len(set(suites))
+
+
+def test_the_floor_groups_run_the_floor_suites_each_in_exactly_one_group() -> None:
+    suites = _leg_suites("floor")
+    assert sorted(suites) == sorted(FLOOR_SUITES)
+    assert len(suites) == len(set(suites))
+
+
+def test_every_suite_has_one_step_in_file_order_gated_on_its_membership() -> None:
+    names = _names()
+    positions = []
+    for suite, prefix in SUITE_STEPS.items():
+        found = [i for i, n in enumerate(names) if n.startswith(prefix)]
+        assert len(found) == 1, suite
+        positions.append(found[0])
+        assert _kind()["steps"][found[0]]["if"] == f"contains(matrix.suites, '{suite}')", suite
+    assert positions == sorted(positions)
+    assert {s for e in _entries() for s in e["suites"]} <= set(SUITE_STEPS)
+
+
+def test_the_job_names_its_leg_and_group_and_the_concurrency_group_names_both() -> None:
+    job = _kind()
+    assert job["name"] == "Kind (${{ matrix.leg }}, ${{ matrix.group }})"
+    group = job["concurrency"]["group"]
+    assert group == "kind-${{ github.ref }}-${{ matrix.leg }}-${{ matrix.group }}"
+    pairs = [(e["leg"], e["group"]) for e in _entries()]
+    assert len(pairs) == len(set(pairs))
+
+
+def test_no_step_timeout_exceeds_the_jobs() -> None:
+    job = _kind()["timeout-minutes"]
+    for step in _kind()["steps"]:
+        if "timeout-minutes" in step:
+            assert isinstance(step["timeout-minutes"], int), step.get("name")
+            assert not isinstance(step["timeout-minutes"], bool), step.get("name")
+            assert step["timeout-minutes"] <= job, step.get("name")
 
 
 def test_it_runs_the_scripts_make_runs_and_always_deletes_the_cluster() -> None:
@@ -184,12 +277,12 @@ def _names() -> list[str]:
 
 
 SUITES = {
-    "Live suites (backend and public forwards)": ("make kind-live", None),
-    "Smoke test (public forward)": ("make kind-smoke", None),
-    "Frontend live suite (Playwright, public forward)": ("make kind-e2e", "matrix.leg == 'newest'"),
+    "Live suites (backend and public forwards)": ("make kind-live", "live"),
+    "Smoke test (public forward)": ("make kind-smoke", "smoke"),
+    "Frontend live suite (Playwright, public forward)": ("make kind-e2e", "e2e"),
     "CSP reports (a browser violation reaches the backend's log, public forward)": (
         "make kind-csp-report-test",
-        "matrix.leg == 'newest'",
+        "csp",
     ),
 }
 ZAP = "ZAP baseline (advisory, public forward)"
@@ -199,10 +292,10 @@ SHUTDOWN = next(n for n in _names() if n.startswith("Graceful shutdown"))
 def test_the_suites_run_against_the_release_blocking_before_the_shutdown_check() -> None:
     names = _names()
     deploy = next(i for i, n in enumerate(names) if n.startswith("Deploy and test"))
-    for name, (run, cond) in SUITES.items():
+    for name, (run, cond) in SUITES.items():  # cond: the suite id
         step = _step(name)
         assert step["run"] == run
-        assert step.get("if") == cond, name
+        assert step.get("if") == f"contains(matrix.suites, '{cond}')", name
         assert "continue-on-error" not in step, name
         assert deploy < names.index(name) < names.index(SHUTDOWN), name
     makefile = (REPO / "Makefile").read_text(encoding="utf-8")
@@ -219,6 +312,16 @@ def test_playwright_is_installed_as_the_live_workflow_installs_it() -> None:
         assert step["run"] == theirs["run"]
         assert step["working-directory"] == theirs["working-directory"] == "frontend"
     assert "node" in next(ln for ln in _runs().splitlines() if "scripts/tools.sh install" in ln)
+    only = "contains(matrix.suites, 'e2e') || contains(matrix.suites, 'csp')"
+    for name in (
+        "Install the frontend dependencies",
+        *(
+            "Install the Playwright system deps",
+            "Download the Playwright browser",
+        ),
+    ):
+        assert _step(name)["if"] == only, name
+    assert _where("e2e") | _where("csp") == {("newest", "live")}
 
 
 def test_zap_is_advisory_last_and_always_reports() -> None:
@@ -227,9 +330,13 @@ def test_zap_is_advisory_last_and_always_reports() -> None:
     assert zap["id"] == "zap"
     assert zap["continue-on-error"] is True
     assert str(zap["timeout-minutes"]) == "15"
-    assert zap["if"] == "matrix.leg == 'newest'"
+    assert zap["if"] == "contains(matrix.suites, 'zap')"
     assert zap["run"] == "make kind-zap"
-    assert names.index(SHUTDOWN) < names.index(ZAP)
+    assert _where("zap") == {("newest", "live")}
+    live_group = next(e for e in _entries() if (e["leg"], e["group"]) == ("newest", "live"))
+    assert live_group["suites"][-1] == "zap"
+    last_suite = max(names.index(n) for p in SUITE_STEPS.values() for n in names if n.startswith(p))
+    assert last_suite == names.index(ZAP)
     after = _kind()["steps"][names.index(ZAP) + 1 :]
     reported = "${{ !cancelled() && steps.zap.outcome != 'skipped' }}"
     verdict = _step("ZAP verdict (advisory)")
@@ -258,13 +365,16 @@ def test_the_failure_dump_prints_the_forwards_logs() -> None:
     assert '"${RUNNER_TEMP}"/kind-forward/*.log' in _step("Show the cluster state")["run"]
 
 
-def test_the_migration_lifecycle_runs_on_the_floor_leg_after_the_shutdown_check() -> None:
-    """Blocking, on the floor leg, after the steps that check the main release (it has its own)."""
+def test_the_migration_lifecycle_runs_in_its_own_floor_group_after_the_shutdown_check() -> None:
+    """Blocking, in one floor group alone, after the steps that check the main release (it has its
+    own): the module is one sequential, stateful run."""
     names = _names()
     name = next(n for n in names if n.startswith("Migration lifecycle"))
     step = _step(name)
     assert step["run"] == "make kind-migration-test"
-    assert step["if"] == "matrix.leg == 'floor'"
+    assert step["if"] == "contains(matrix.suites, 'migration')"
+    assert _where("migration") == {("floor", "migrations")}
+    assert [e["suites"] for e in _entries() if e["group"] == "migrations"] == [["migration"]]
     assert "continue-on-error" not in step
     assert names.index(SHUTDOWN) < names.index(name) < names.index(ZAP)
     makefile = (REPO / "Makefile").read_text(encoding="utf-8")
@@ -274,13 +384,65 @@ def test_the_migration_lifecycle_runs_on_the_floor_leg_after_the_shutdown_check(
     assert "tests/k8s/test_graceful_shutdown.py" in shutdown  # not the whole directory
 
 
-def test_the_admission_test_runs_on_the_newest_leg_after_the_shutdown_check() -> None:
-    """Blocking, after the steps that check the main release, before ZAP; its own make target."""
+FIRST_INSTALL = "test_a_failed_first_install_then_a_retry_succeeds_with_no_manual_cleanup"
+MIGRATIONS_MODULE = "tests/k8s/test_migrations.py"
+
+
+def test_the_failed_first_install_runs_in_its_own_floor_group_after_the_migration_lifecycle() -> (
+    None
+):
+    names = _names()
+    name = next(n for n in names if n.startswith("Failed first install"))
+    step = _step(name)
+    assert step["run"] == "make kind-first-install-test"
+    assert step["if"] == "contains(matrix.suites, 'first-install')"
+    assert step["timeout-minutes"] == 15  # noqa: PLR2004
+    assert "continue-on-error" not in step
+    assert set(step) <= {"name", "if", "timeout-minutes", "run"}, step
+    assert names.index(name) == names.index(_step_named("Migration lifecycle")["name"]) + 1
+    assert _where("first-install") == {("floor", "first-install")}
+    assert [e["suites"] for e in _entries() if e["group"] == "first-install"] == [["first-install"]]
+    groups = [e["group"] for e in _entries() if e["leg"] == "floor"]
+    assert groups.index("first-install") == groups.index("migrations") + 1
+    assert _step_named("Migration lifecycle")["timeout-minutes"] == 20  # noqa: PLR2004
+
+
+def _step_named(prefix: str) -> dict[str, Any]:
+    return next(s for s in _kind()["steps"] if s.get("name", "").startswith(prefix))
+
+
+def test_the_migration_target_deselects_exactly_the_node_the_first_install_target_runs() -> None:
+    """No migration test can be dropped silently: the two targets split the module's tests."""
+    lifecycle = _recipe("kind-migration-test")
+    single = _recipe("kind-first-install-test")
+    deselected = re.findall(r"--deselect (\S+)", lifecycle)
+    ran = re.findall(r"(tests/k8s/test_migrations\.py\S*)", single)
+    assert deselected == [f"{MIGRATIONS_MODULE}::{FIRST_INSTALL}"]
+    assert ran == deselected
+    assert f"{MIGRATIONS_MODULE}\n" not in single
+    assert f"{MIGRATIONS_MODULE} " in lifecycle
+    tree = ast.parse((REPO / MIGRATIONS_MODULE).read_text(encoding="utf-8"))
+    tests = [
+        n.name for n in tree.body if isinstance(n, ast.FunctionDef) and n.name.startswith("test_")
+    ]
+    assert FIRST_INSTALL in tests
+    for recipe in (lifecycle, single):
+        assert "-x" in recipe.split()
+        assert '-o addopts=""' in recipe
+    makefile = (REPO / "Makefile").read_text(encoding="utf-8")
+    assert re.search(r"^\s+kind-.*\bkind-first-install-test\b", makefile, re.MULTILINE)
+    assert '\n\t@echo "  kind-first-install-test ' in makefile
+
+
+def test_the_admission_test_runs_on_each_leg_after_the_shutdown_check() -> None:
+    """Blocking, one group of each leg, after the steps that check the main release, before ZAP;
+    its own make target."""
     names = _names()
     name = next(n for n in names if n.startswith("Image admission"))
     step = _step(name)
     assert step["run"] == "make kind-admission-test"
-    assert step["if"] == "matrix.leg == 'newest'"
+    assert step["if"] == "contains(matrix.suites, 'admission')"
+    assert _where("admission") == {("floor", "compat"), ("newest", "live")}
     assert "continue-on-error" not in step
     assert "timeout-minutes" in step  # its own, inside the job's
     assert names.index(SHUTDOWN) < names.index(name) < names.index(ZAP)
@@ -318,6 +480,7 @@ def test_the_registry_tests_have_no_identity_login_or_secret() -> None:
         "Deploy script",
         "Pull request previews",
         "Migration lifecycle",
+        "Failed first install",
         "Live drift",
     ):
         step = _step(next(n for n in _names() if n.startswith(prefix)))
@@ -379,14 +542,15 @@ def test_every_kind_make_step_has_its_own_timeout() -> None:
         assert step["timeout-minutes"] < _kind()["timeout-minutes"], step["name"]
 
 
-def test_the_tracing_and_redis_test_runs_on_the_newest_leg_after_the_shutdown_check() -> None:
+def test_the_tracing_and_redis_test_runs_in_the_operations_group_after_the_shutdown_check() -> None:
     """Blocking, after the steps that check the main release, before ZAP; its own make target, its
     own timeout, and its collector's and Redis's logs in the failure dump."""
     names = _names()
     name = next(n for n in names if n.startswith("Tracing and Redis"))
     step = _step(name)
     assert step["run"] == "make kind-tracing-redis-test"
-    assert step["if"] == "matrix.leg == 'newest'"
+    assert step["if"] == "contains(matrix.suites, 'tracing-redis')"
+    assert _where("tracing-redis") == {("newest", "operations")}
     assert "continue-on-error" not in step
     assert "timeout-minutes" in step
     assert set(step) <= {"name", "if", "timeout-minutes", "run"}, step  # no env, no secret
@@ -397,28 +561,31 @@ def test_the_tracing_and_redis_test_runs_on_the_newest_leg_after_the_shutdown_ch
     assert "-n your-service-name-feat-local" in dump
 
 
-def test_the_deploy_script_test_runs_on_the_newest_leg_after_the_shutdown_check() -> None:
+def test_the_deploy_script_test_runs_in_the_deploy_group_after_the_shutdown_check() -> None:
     """Blocking, after the steps that check the main release, before ZAP; its own make target and
     timeout, no env, action or secret (its registry is the loopback throwaway one)."""
     names = _names()
     name = next(n for n in names if n.startswith("Deploy script"))
     step = _step(name)
     assert step["run"] == "make kind-deploy-env-test"
-    assert step["if"] == "matrix.leg == 'newest'"
+    assert step["if"] == "contains(matrix.suites, 'deploy-env')"
+    assert _where("deploy-env") == {("newest", "deploy")}
     assert "continue-on-error" not in step
     assert set(step) <= {"name", "if", "timeout-minutes", "run"}, step
     assert names.index(SHUTDOWN) < names.index(name) < names.index(ZAP)
     assert "tests/k8s/test_deploy_env.py" in _recipe("kind-deploy-env-test")
 
 
-def test_the_preview_test_runs_on_the_newest_leg_after_the_deploy_script_test() -> None:
+def test_the_preview_test_runs_in_the_deploy_group_after_the_deploy_script_test() -> None:
     """Blocking, after the deploy script test (the path it shares) and the steps that check the main
     release, before ZAP; its own make target and timeout, no env, action or secret."""
     names = _names()
     name = next(n for n in names if n.startswith("Pull request previews"))
     step = _step(name)
     assert step["run"] == "make kind-preview-test"
-    assert step["if"] == "matrix.leg == 'newest'"
+    assert step["if"] == "contains(matrix.suites, 'previews')"
+    assert _where("previews") == _where("deploy-env")
+    assert _leg_suites("newest").index("deploy-env") < _leg_suites("newest").index("previews")
     assert "continue-on-error" not in step
     assert set(step) <= {"name", "if", "timeout-minutes", "run"}, step
     deploy_script = next(n for n in names if n.startswith("Deploy script"))
@@ -426,14 +593,15 @@ def test_the_preview_test_runs_on_the_newest_leg_after_the_deploy_script_test() 
     assert "tests/k8s/test_previews.py" in _recipe("kind-preview-test")
 
 
-def test_the_external_secrets_test_runs_on_the_newest_leg_after_the_shutdown_check() -> None:
+def test_the_external_secrets_test_runs_in_the_operations_group_after_the_shutdown_check() -> None:
     """Blocking, after the steps that check the main release, before ZAP; its own make target and
     timeout, no env, action or secret; the pinned operator chart installed with the tools."""
     names = _names()
     name = next(n for n in names if n.startswith("External Secrets"))
     step = _step(name)
     assert step["run"] == "make kind-external-secrets-test"
-    assert step["if"] == "matrix.leg == 'newest'"
+    assert step["if"] == "contains(matrix.suites, 'external-secrets')"
+    assert _where("external-secrets") == {("newest", "operations")}
     assert "continue-on-error" not in step
     assert set(step) <= {"name", "if", "timeout-minutes", "run"}, step
     assert "timeout-minutes" in step
@@ -514,14 +682,15 @@ def _negated_objects(tree: ast.AST) -> list[int]:
     return found
 
 
-def test_the_drift_test_runs_on_the_newest_leg_after_the_deploy_script_test() -> None:
+def test_the_drift_test_runs_in_the_operations_group_after_the_deploy_script_test() -> None:
     """Blocking, after the deploy script test (the path it shares) and the steps that check the main
     release, before ZAP; its own make target and timeout, no env, action or secret."""
     names = _names()
     name = next(n for n in names if n.startswith("Live drift"))
     step = _step(name)
     assert step["run"] == "make kind-drift-test"
-    assert step["if"] == "matrix.leg == 'newest'"
+    assert step["if"] == "contains(matrix.suites, 'drift')"
+    assert _where("drift") == {("newest", "operations")}
     assert "continue-on-error" not in step
     assert set(step) <= {"name", "if", "timeout-minutes", "run"}, step
     deploy_script = next(n for n in names if n.startswith("Deploy script"))

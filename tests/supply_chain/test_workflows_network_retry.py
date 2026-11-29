@@ -66,10 +66,10 @@ def test_each_playwright_install_is_two_bounded_retried_steps(file: str, job: st
     assert worst <= STEP_MINUTES * 60
 
 
-def test_the_kind_install_stays_on_the_newest_leg_only() -> None:
+def test_the_kind_install_runs_only_where_a_browser_suite_does() -> None:
     for name in (DEPS, BROWSER):
         step = next(s for s in _steps("reusable-kind.yml", "kind") if s.get("name") == name)
-        assert step["if"] == "matrix.leg == 'newest'"
+        assert step["if"] == "contains(matrix.suites, 'e2e') || contains(matrix.suites, 'csp')"
 
 
 def test_job_budgets_fit_the_install_steps() -> None:
