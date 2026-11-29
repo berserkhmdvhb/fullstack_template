@@ -44,8 +44,8 @@ fetch_file() {
   fi
   local url="https://raw.githubusercontent.com/$o/$r/$ref/$path" code
   # The repo's download convention (scripts/tools.sh): bounded retries, a connect timeout and a stall limit. No -f, so a
-  # 404 (try action.yaml) is told apart from an outage; curl retries 429 and 5xx itself.
-  code="$(curl -sSL --proto '=https' --tlsv1.2 --retry 3 --retry-connrefused --connect-timeout 15 --speed-limit 1024 --speed-time 30 \
+  # 404 (try action.yaml) is told apart from an outage; curl retries 429 and 5xx itself; --max-time bounds each attempt.
+  code="$(curl -sSL --proto '=https' --tlsv1.2 --retry 3 --retry-connrefused --connect-timeout 15 --speed-limit 1024 --speed-time 30 --max-time 60 \
     "${HDR[@]}" -o "$TMP/body" -w '%{http_code}' "$url")" || return 1
   case "$code" in
     200) cat "$TMP/body" ;;
@@ -54,15 +54,23 @@ fetch_file() {
   esac
 }
 
-# action_yml SPEC (owner/repo[/sub]@ref) -> action.yml or action.yaml; an error when neither is fetched.
+# action_yml SPEC (owner/repo[/sub]@ref) -> action.yml or action.yaml; an error when neither is fetched, or when the body
+# is empty or has no top-level runs: (a truncated body or a proxy page must not read as "no nested uses").
 action_yml() {
-  local spec="$1" ref path o r sub rc
+  local spec="$1" ref path o r sub rc body
   ref="${spec##*@}"; path="${spec%@*}"
   IFS=/ read -r o r sub <<<"$path"
   for name in action.yml action.yaml; do
     rc=0
-    fetch_file "$o" "$r" "$sub" "$ref" "$name" || rc=$?
-    ((rc == 0)) && return 0
+    body="$(fetch_file "$o" "$r" "$sub" "$ref" "$name")" || rc=$?
+    if ((rc == 0)); then
+      if ! grep -qE '^runs:' <<<"$body"; then
+        echo "error: ${sub:+$o/$r/$sub}${sub:-$o/$r} at $ref: $name is empty or has no top-level runs:; refusing to treat it as having no nested uses" >&2
+        return 1
+      fi
+      printf '%s\n' "$body"
+      return 0
+    fi
     ((rc == 44)) || return 1
   done
   echo "error: no action.yml or action.yaml for $path at $ref" >&2
@@ -80,7 +88,8 @@ uses_of() {
 # The allow-list, as owner/repo.
 ALLOWED="$("$REPO_ROOT/scripts/github-settings.sh" --print-allowlist)"
 [[ -n "$ALLOWED" ]] || { echo "error: --print-allowlist printed nothing" >&2; exit 1; }
-allowed() { grep -qxF "$1@*" <<<"$ALLOWED"; }
+# allowed OWNER/REPO[/SUB]: the allow-list holds the full path or owner/repo (the list itself holds both forms).
+allowed() { grep -qxF "$1@*" <<<"$ALLOWED" || grep -qxF "$(cut -d/ -f1,2 <<<"$1")@*" <<<"$ALLOWED"; }
 
 # The SHA-pinned actions our workflows and composite actions use.
 mapfile -t PINNED < <(
@@ -96,7 +105,7 @@ for wrapper in "${PINNED[@]}"; do
   while IFS= read -r nested; do
     [[ -n "$nested" ]] || continue
     chain="${wrapper%@*} -> ${nested%@*}"
-    nest_repo="$(cut -d/ -f1,2 <<<"${nested%@*}")"
+    nest_repo="${nested%@*}"
     if ! allowed "$nest_repo" && [[ -z "${SEEN[$chain]:-}" ]]; then
       SEEN[$chain]=1
       echo "error: ${wrapper%@*} calls ${nested%@*}, which is not in the Actions allow-list; GitHub checks nested uses: too, so the job would fail." >&2
@@ -108,7 +117,7 @@ for wrapper in "${PINNED[@]}"; do
     while IFS= read -r deeper; do
       [[ -n "$deeper" ]] || continue
       chain2="${wrapper%@*} -> ${nested%@*} -> ${deeper%@*}"
-      nest2="$(cut -d/ -f1,2 <<<"${deeper%@*}")"
+      nest2="${deeper%@*}"
       if ! allowed "$nest2" && [[ -z "${SEEN[$chain2]:-}" ]]; then
         SEEN[$chain2]=1
         echo "error: ${nested%@*} (called by ${wrapper%@*}) calls ${deeper%@*}, which is not in the Actions allow-list." >&2

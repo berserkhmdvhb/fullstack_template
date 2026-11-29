@@ -94,9 +94,13 @@ stub_curl() {
   cat > "$BATS_TEST_TMPDIR/bin/curl" <<'STUB'
 #!/usr/bin/env bash
 echo "curl $*" >> "$CURL_LOG"
+url="${*: -1}"
 while (($#)); do case "$1" in -o) out="$2"; shift ;; -H) hdr="$2"; shift ;; esac; shift; done
 [[ -z "${hdr-}" ]] || cat "${hdr#@}" >> "$CURL_LOG"
-printf 'runs: {using: node24, main: index.js}\n' > "$out"
+if [[ -n "${CURL_BODY+x}" ]]; then printf '%s' "$CURL_BODY" > "$out"
+elif [[ "$url" == */attest-build-provenance/* || "$url" == */attest-sbom/* ]]; then
+  printf 'runs:\n  using: composite\n  steps:\n    - uses: actions/attest@%s\n' "$(printf 'a%.0s' {1..40})" > "$out"
+else printf 'runs: {using: node24, main: index.js}\n' > "$out"; fi
 printf '%s' "${CURL_CODE:-200}"
 STUB
   chmod +x "$BATS_TEST_TMPDIR/bin/curl"
@@ -125,10 +129,99 @@ STUB
   [[ "$output" != *ghs_secrettoken123* ]]
 }
 
-@test "the real tree is covered by the allow-list when its fetches are served" {
+@test "the real tree passes when the attest wrappers call actions/attest" {
   stub_curl
   unset NESTED_ACTIONS_ROOT
   run "$SCRIPT"
   [ "$status" -eq 0 ]
-  grep -c 'raw.githubusercontent.com' "$CURL_LOG"
+  grep -q 'raw.githubusercontent.com/actions/attest/' "$CURL_LOG"
+}
+
+@test "the real tree fails when actions/attest is missing from the list" {
+  stub_curl
+  unset NESTED_ACTIONS_ROOT
+  C="$BATS_TEST_TMPDIR/copy"
+  mkdir -p "$C/scripts/ci"
+  cp "$SCRIPT" "$C/scripts/ci/"
+  sed 's/^NESTED_ACTIONS=(actions\/attest)/NESTED_ACTIONS=()/' "$(dirname "$SCRIPT")/../github-settings.sh" > "$C/scripts/github-settings.sh"
+  chmod +x "$C/scripts/github-settings.sh"
+  ln -s "$(cd "$(dirname "$SCRIPT")/../.." && pwd)/.github" "$C/.github"
+  run "$C/scripts/ci/nested-actions-check.sh"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"actions/attest-sbom calls actions/attest,"* ]]
+  [[ "$output" == *"actions/attest-build-provenance calls actions/attest,"* ]]
+}
+
+@test "an empty body is an error, not a pass" {
+  stub_curl
+  uses acme/wrap
+  run env CURL_BODY= "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"empty or has no top-level runs:"* ]]
+}
+
+@test "a body without runs: (a proxy page) is an error, not a pass" {
+  stub_curl
+  uses acme/wrap
+  run env CURL_BODY='<html>blocked</html>' "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"empty or has no top-level runs:"* ]]
+}
+
+@test "an empty fixture is an error too" {
+  uses acme/wrap
+  fixture acme/wrap ''
+  run "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"empty or has no top-level runs:"* ]]
+}
+
+@test "a nested subpath action is named in full and judged by its full path or its repository" {
+  uses acme/wrap
+  fixture acme/wrap $'runs:\n  steps:\n    - uses: evil/inner/sub@'"$SHA_B"
+  fixture evil/inner/sub 'runs: {using: node24, main: index.js}'
+  run "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"acme/wrap calls evil/inner/sub,"* ]]
+  [[ "$output" == *"add evil/inner/sub to NESTED_ACTIONS"* ]]
+  fixture acme/wrap $'runs:\n  steps:\n    - uses: github/codeql-action/analyze@'"$SHA_B"
+  fixture github/codeql-action/analyze 'runs: {using: node24, main: index.js}'
+  run "$SCRIPT"
+  [ "$status" -eq 0 ]
+}
+
+@test "quoted values are parsed" {
+  uses acme/wrap
+  fixture acme/wrap $'runs:\n  steps:\n    - uses: "evil/one@'"$SHA_B"$'"\n    - uses: \'evil/two@'"$SHA_B"$'\''
+  fixture evil/one 'runs: {using: node24}'
+  fixture evil/two 'runs: {using: node24}'
+  run "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"acme/wrap calls evil/one,"* ]]
+  [[ "$output" == *"acme/wrap calls evil/two,"* ]]
+}
+
+@test "a tag-pinned nested action is followed and judged" {
+  uses acme/wrap
+  fixture acme/wrap $'runs:\n  steps:\n    - uses: evil/inner@v1.2.3'
+  fixture evil/inner 'runs: {using: node24}'
+  run "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"acme/wrap calls evil/inner,"* ]]
+}
+
+@test "a uses: in a YAML comment is ignored" {
+  uses acme/wrap
+  fixture acme/wrap $'runs:\n  steps:\n    # - uses: evil/inner@'"$SHA_B"$'\n    - uses: actions/attest@'"$SHA_B"' # uses: evil/other@'"$SHA_B"
+  fixture actions/attest 'runs: {using: node24}'
+  run "$SCRIPT"
+  [ "$status" -eq 0 ]
+}
+
+@test "a uses: line inside a run: block is read as a nested use and fails closed with a clear message" {
+  uses acme/wrap
+  fixture acme/wrap $'runs:\n  steps:\n    - run: |\n        echo hi\n        uses: evil/inner@'"$SHA_B"
+  run "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"acme/wrap calls evil/inner,"* ]]
 }
