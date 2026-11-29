@@ -222,7 +222,10 @@ def _ready_pods(kube: Kube, tier: str) -> list[str]:
         p["metadata"]["name"]
         for p in kube.get("pods", "-l", selector).get("items", [])
         if not p["metadata"].get("deletionTimestamp")
-        and any(c["type"] == "Ready" and c["status"] == "True" for c in p["status"]["conditions"])
+        and any(
+            c["type"] == "Ready" and c["status"] == "True"
+            for c in p.get("status", {}).get("conditions") or []
+        )
     ]
 
 

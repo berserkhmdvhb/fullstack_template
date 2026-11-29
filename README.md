@@ -1,8 +1,8 @@
-# Service Template
+# Fullstack Template
 
 [![Python](https://img.shields.io/badge/python-3.12%20|%203.13-blue)](pyproject.toml)
-[![CI](https://github.com/your-org/your-repo/actions/workflows/ci.yml/badge.svg)](https://github.com/your-org/your-repo/actions/workflows/ci.yml)
-[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/your-org/your-repo/badge)](https://scorecard.dev/viewer/?uri=github.com/your-org/your-repo)
+[![CI](https://github.com/berserkhmdvhb/fullstack_template/actions/workflows/ci.yml/badge.svg)](https://github.com/berserkhmdvhb/fullstack_template/actions/workflows/ci.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/berserkhmdvhb/fullstack_template/badge)](https://scorecard.dev/viewer/?uri=github.com/berserkhmdvhb/fullstack_template)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 [![SLSA 3](https://slsa.dev/images/gh-badge-level3.svg)](wiki/adr/0016-slsa-build-l3-for-release-images.md)
 

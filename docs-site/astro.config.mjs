@@ -23,7 +23,7 @@ export default defineConfig({
   },
   integrations: [
     starlight({
-      title: 'Service template',
+      title: 'Fullstack Template',
       description: 'A FastAPI and Next.js service template: architecture, pipeline, design and practices.',
       social: [{ icon: 'github', label: 'GitHub', href: repoUrl }],
       editLink: { baseUrl: `${repoUrl}/edit/${branch}/docs-site/` },

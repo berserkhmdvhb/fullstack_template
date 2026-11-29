@@ -34,7 +34,7 @@ from typing import Final
 # The shared rewrite engine lives in this directory; ``infra/`` is not a package,
 # so put this dir on sys.path before importing it (same trick as the name adapter).
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _common import DEFAULT_INCLUDE_EXTS, load_excludes, rewrite_tree
+from _common import DEFAULT_INCLUDE_EXTS, backup_file, load_excludes, rewrite_tree
 
 OLD_DOMAIN: Final[str] = "your-domain.example"
 OLD_REGISTRY: Final[str] = "registry.your-domain.example"
@@ -47,7 +47,7 @@ CODEOWNERS: Final[str] = ".github/CODEOWNERS"
 # A user @name, a team @org/team, or an email (no backslash: the value is a re.sub replacement).
 _CODEOWNER: Final = re.compile(r"@[A-Za-z0-9-]+(/[A-Za-z0-9_.-]+)?|[^@\s\\]+@[^@\s\\]+\.[^@\s\\]+")
 # README.md is excluded from the rewrites (it explains the placeholders), but its badges carry
-# the repository.
+# the repository: stamp_readme_badges rewrites those URLs only.
 REPOSITORY_ALSO: Final[str] = "README.md"
 # The whole placeholder URL; scripts/ci/image-checks.sh reads it to refuse the template source.
 OLD_SOURCE_URL: Final[str] = f"https://github.com/{OLD_REPOSITORY}"
@@ -113,6 +113,34 @@ def repository_patterns(repository: str) -> list[tuple[re.Pattern[str], str]]:
         (re.compile(rf"(?<![\w.-]){re.escape(OLD_REPOSITORY)}(?![\w.-])"), repository),
         (re.compile(rf"\b{OLD_VENDOR}\b"), repository.split("/", maxsplit=1)[0]),
     ]
+
+
+_BADGE_REPO: Final = r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"
+# The repository inside the badge URL shapes: the workflow badge and its link, the Scorecard
+# badge and its viewer link. Whatever repository they name now, so a copy of the upstream
+# template (whose badges name it) is stamped as well as one holding the placeholder.
+_BADGE_URLS: Final = (
+    rf"(https://github\.com/){_BADGE_REPO}(/actions/workflows/)",
+    rf"(https://api\.scorecard\.dev/projects/github\.com/){_BADGE_REPO}(/badge)",
+    rf"(https://scorecard\.dev/viewer/\?uri=github\.com/){_BADGE_REPO}(?![\w./-])()",
+)
+
+
+def stamp_readme_badges(root: Path, repository: str, config: _Config) -> list[str]:
+    """Point the README's badge URLs at *repository*; the rest of the README is left alone."""
+    readme = root / REPOSITORY_ALSO
+    if not readme.is_file():
+        return []
+    text = readme.read_text(encoding="utf-8")
+    new_text = text
+    for url in _BADGE_URLS:
+        new_text = re.sub(url, lambda m: f"{m[1]}{repository}{m[2]}", new_text)
+    if new_text == text:
+        return []
+    if not config.dry:
+        backup_file(config.backup, REPOSITORY_ALSO, readme)
+        readme.write_text(new_text, encoding="utf-8")
+    return [REPOSITORY_ALSO]
 
 
 def stamp_template_version(root: Path, *, dry: bool) -> None:
@@ -220,12 +248,7 @@ def main() -> int:
     patterns = build_patterns(args.domain, args.registry, args.repository, args.codeowner)
     changed = rewrite_tree(root=root, patterns=patterns, config=config)
     if args.repository:
-        config.excludes = excludes - {REPOSITORY_ALSO}
-        changed += [
-            f
-            for f in rewrite_tree(root, repository_patterns(args.repository), config)
-            if f not in changed
-        ]
+        changed += stamp_readme_badges(root, args.repository, config)
 
     if not changed:
         print(

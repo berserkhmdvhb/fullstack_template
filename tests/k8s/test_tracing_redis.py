@@ -289,7 +289,8 @@ class Release:
             for p in pods
             if not p["metadata"].get("deletionTimestamp")
             and any(
-                c["type"] == "Ready" and c["status"] == "True" for c in p["status"]["conditions"]
+                c["type"] == "Ready" and c["status"] == "True"
+                for c in p.get("status", {}).get("conditions") or []
             )
         ]
         return sorted(ready)

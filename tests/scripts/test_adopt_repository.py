@@ -137,13 +137,39 @@ def governance(tmp_path: Path) -> Path:
     return root
 
 
-@TEMPLATE_ONLY
-def test_the_badges_and_governance_links_carry_the_placeholder_repository() -> None:
+# The README's badges name a working repository, so it is not among the placeholder carriers.
+PLACEHOLDER_CARRIERS = tuple(n for n in GOVERNANCE if n != "README.md")
+BADGE_REPO = (
+    r"https://github\.com/([\w.-]+/[\w.-]+)/actions/workflows/ci\.yml",
+    r"https://api\.scorecard\.dev/projects/github\.com/([\w.-]+/[\w.-]+)/badge",
+    r"https://scorecard\.dev/viewer/\?uri=github\.com/([\w.-]+/[\w.-]+)\)",
+)
+
+
+def test_the_readme_badges_name_one_real_repository() -> None:
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     for badge in ("ci.yml/badge.svg", "api.scorecard.dev", "license-Apache", "gh-badge-level3"):
         assert badge in readme, badge
+    repos = {m for rx in BADGE_REPO for m in re.findall(rx, readme)}
+    assert len(repos) == 1, repos
+
+
+@TEMPLATE_ONLY
+def test_the_template_readme_badges_do_not_name_the_placeholder() -> None:
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "your-org/your-repo" not in readme
+
+
+@TEMPLATE_ONLY
+def test_the_template_readme_is_titled_with_the_project_name() -> None:
+    assert (ROOT / "README.md").read_text(encoding="utf-8").startswith("# Fullstack Template\n")
+
+
+@TEMPLATE_ONLY
+def test_the_governance_links_carry_the_placeholder_repository() -> None:
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
     assert "github.com/<owner>" not in readme
-    for name in GOVERNANCE:
+    for name in PLACEHOLDER_CARRIERS:
         assert "your-org/your-repo" in (ROOT / name).read_text(encoding="utf-8"), name
     assert "@your-org\n" in (ROOT / ".github" / "CODEOWNERS").read_text(encoding="utf-8")
 
@@ -167,7 +193,7 @@ def test_the_repository_the_code_owner_and_the_domain_are_stamped(governance: Pa
 @TEMPLATE_ONLY
 def test_without_a_repository_the_governance_placeholders_stay(governance: Path) -> None:
     _stamp(governance)
-    for name in (*GOVERNANCE, ".github/CODEOWNERS"):
+    for name in (*PLACEHOLDER_CARRIERS, ".github/CODEOWNERS"):
         assert "your-org" in (governance / name).read_text(encoding="utf-8"), name
 
 
@@ -264,3 +290,61 @@ def test_the_repository_is_stamped_into_the_docs_site_config(tmp_path: Path) -> 
     assert '"repository": "your-org/your-repo"' in (root / "docs-site/site.json").read_text("utf-8")
     _stamp(root, "--repository", "acme/shop")
     assert '"repository": "acme/shop"' in (root / "docs-site/site.json").read_text("utf-8")
+
+
+BADGE_URL_COUNT = 4  # the CI badge and its link, the Scorecard badge and its link
+
+
+def _badge_readme(repo: str) -> str:
+    return (
+        "# Title\n\n"
+        f"[![CI](https://github.com/{repo}/actions/workflows/ci.yml/badge.svg)]"
+        f"(https://github.com/{repo}/actions/workflows/ci.yml)\n"
+        f"[![Scorecard](https://api.scorecard.dev/projects/github.com/{repo}/badge)]"
+        f"(https://scorecard.dev/viewer/?uri=github.com/{repo})\n\n"
+        "Prose: replace your-org/your-repo with your own.\n"
+    )
+
+
+@pytest.mark.parametrize("old", ["upstream-owner/upstream-repo", "your-org/your-repo"])
+def test_the_badges_are_stamped_whatever_repository_they_name(tmp_path: Path, old: str) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "README.md").write_text(_badge_readme(old), encoding="utf-8")
+    out = _stamp(root, "--repository", "acme/shop")
+    text = (root / "README.md").read_text(encoding="utf-8")
+    assert text.startswith(_badge_readme("acme/shop").split("Prose:")[0])
+    assert text.count("acme/shop") == BADGE_URL_COUNT
+    assert "upstream-owner" not in text
+    assert text.endswith("Prose: replace your-org/your-repo with your own.\n")
+    assert "README.md" in out.stdout
+
+
+def test_a_readme_without_a_repository_is_unchanged(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "README.md").write_text(_badge_readme("upstream-owner/upstream-repo"), encoding="utf-8")
+    _stamp(root)
+    text = (root / "README.md").read_text(encoding="utf-8")
+    assert text == _badge_readme("upstream-owner/upstream-repo")
+
+
+def test_a_repository_with_dots_hyphens_and_underscores_is_stamped_in_every_shape(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "README.md").write_text(_badge_readme("upstream-owner/upstream-repo"), encoding="utf-8")
+    _stamp(root, "--repository", "acme/my.shop_x-1")
+    text = (root / "README.md").read_text(encoding="utf-8")
+    assert text == _badge_readme("acme/my.shop_x-1")
+
+
+def test_stamping_twice_gives_the_same_readme(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "README.md").write_text(_badge_readme("upstream-owner/upstream-repo"), encoding="utf-8")
+    _stamp(root, "--repository", "acme/shop")
+    once = (root / "README.md").read_text(encoding="utf-8")
+    _stamp(root, "--repository", "acme/shop")
+    assert (root / "README.md").read_text(encoding="utf-8") == once
