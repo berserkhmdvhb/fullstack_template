@@ -8,7 +8,8 @@ Responsibilities:
 - Create the engine at startup (it never migrates); dispose it at shutdown.
 
 Public API:
-- `DbSession`: Annotated[AsyncSession, Depends(get_session)] for endpoint injection.
+- `DbSession`: Annotated[AsyncSession, Depends(get_session, scope="function")] for endpoint
+  injection; function scope commits before the response is sent.
 - `get_session`: Async generator yielding a session per request.
 - `init_db`: Lifespan startup — creates the engine and reads the expected schema head.
 - `close_db`: Lifespan shutdown — disposes engine.

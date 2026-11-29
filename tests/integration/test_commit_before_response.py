@@ -66,8 +66,7 @@ async def test_create_commits_before_the_response_body_is_sent(
     client, events = recorded
     res = await client.post(ITEMS_PATH, json={"name": "order"})
     assert res.status_code == status.HTTP_201_CREATED
-    assert "commit" in events
-    assert events.index("commit") < events.index("body-sent")
+    assert events == ["commit", "body-sent"]
 
 
 @pytest.mark.integration
