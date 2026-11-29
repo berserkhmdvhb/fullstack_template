@@ -8,6 +8,7 @@
 #   --apply      perform the calls. Run it after the first push (wiki/github-repository-settings.md).
 #   --vars-file  an env file kept OUTSIDE the repo, one NAME=value per line. Variables are set only from
 #                it, and only the names it contains. Secrets are never set; the script prints the list.
+#   --print-allowlist  print the Actions allow-list patterns, one per line, and exit (no API call, no --repo).
 #   --template   also mark the repository as a template (off by default, for adopters' copies).
 #   --backup-dir where --apply saves what it is about to overwrite (default: under ~/.local/state).
 # Needs: gh (authenticated as a repository admin), jq, python3. Idempotent: it reads current state and updates in
@@ -59,6 +60,22 @@ ENV_VARS=" GCP_WIF_PROVIDER GCP_DEPLOYER_SA DEPLOY_MODE DEPLOY_URL EDGE_DOMAIN G
 CONTROL_VARS=" REVIEWER_USER_ID ACTIONS_APP_ID "
 ENVS=(dev qa production release github-pages)
 
+# --- the allow-list: the one source of truth, also printed by --print-allowlist ---
+# The allowlist is every action a `uses:` line names (local and docker:// skipped), as the full path
+# (github/codeql-action/init@*) and as owner/repo@*, so it holds under either reading of the match.
+# GitHub checks the `uses:` inside a composite action too, so it also holds the actions that our pinned composite
+# actions call; no workflow names them, so they are listed here. Keep it in step with the pins:
+# scripts/ci/nested-actions-check.sh (the pins job) fails when a pinned wrapper calls an action that is missing.
+#   actions/attest   called by actions/attest-build-provenance and actions/attest-sbom
+NESTED_ACTIONS=(actions/attest)
+allowlist() {
+  {
+    grep -rhoE '^[[:space:]-]*uses:[[:space:]]*[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+(/[A-Za-z0-9_./-]+)?@' "$ROOT/.github/workflows" "$ROOT/.github/actions" 2>/dev/null |
+      sed -E 's/^[[:space:]-]*uses:[[:space:]]*//; s/@$//' || true
+    printf '%s\n' "${NESTED_ACTIONS[@]}"
+  } | awk -F/ '{print $0; print $1 "/" $2}' | LC_ALL=C sort -u | sed 's/$/@*/'
+}
+
 die() { echo "error: $*" >&2; exit 1; }
 note() { echo "# $*" >&2; }
 skip() { SKIPS+=("$1"); note "skipped: $1"; }
@@ -69,11 +86,12 @@ while (($#)); do
     --apply) MODE=apply ;;
     --diff) DIFF=1 ;;
     --template) TEMPLATE=1 ;;
+    --print-allowlist) allowlist; exit 0 ;;
     --repo) REPO="${2:-}"; shift ;;
     --vars-file) VARS_FILE="${2:-}"; shift ;;
     --backup-dir) BACKUP_DIR="${2:-}"; shift ;;
     --actions-app-id) ACTIONS_APP_ID="${2:-}"; shift ;;
-    -h | --help) sed -n '2,15p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,16p' "$0"; exit 0 ;;
     *) die "unknown argument: $1" ;;
   esac
   shift
@@ -336,14 +354,6 @@ variables() {
 }
 
 # --- the Actions policy: https://docs.github.com/en/rest/actions/permissions ---
-# One source of truth: the allowlist is every action a `uses:` line names (local and docker:// skipped), as
-# the full path (github/codeql-action/init@*) and as owner/repo@*, so it holds under either reading of the match.
-allowlist() {
-  grep -rhoE '^[[:space:]-]*uses:[[:space:]]*[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+(/[A-Za-z0-9_./-]+)?@' "$ROOT/.github/workflows" "$ROOT/.github/actions" 2>/dev/null |
-    sed -E 's/^[[:space:]-]*uses:[[:space:]]*//; s/@$//' |
-    awk -F/ '{print $0; print $1 "/" $2}' | LC_ALL=C sort -u | sed 's/$/@*/'
-}
-
 actions_policy() {
   local patterns have_sha perm
   patterns="$(allowlist | jq -R . | jq -sc .)"
