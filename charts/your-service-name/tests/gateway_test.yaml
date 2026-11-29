@@ -82,6 +82,41 @@ tests:
       - matchSnapshot: {}
         documentIndex: 1
 
+  - it: the api host has exactly one rule, the /api backend route (nothing outside /api), and root keeps its two
+    template: httproute.yaml
+    set:
+      edge:
+        hosts: {api: svc-api.example.org}
+    asserts:
+      - lengthEqual: {path: spec.rules, count: 2}
+        documentIndex: 0
+      - equal:
+          path: spec.rules[1].matches
+          value: [{path: {type: PathPrefix, value: /}}]
+        documentIndex: 0
+      - lengthEqual: {path: spec.rules, count: 1}
+        documentIndex: 1
+      - equal:
+          path: spec.rules[0]
+          value:
+            matches: [{path: {type: PathPrefix, value: /api}}]
+            backendRefs: [{name: svc-your-service-name-backend, port: 8000}]
+        documentIndex: 1
+
+  - it: with the WAF on, the api host's one rule targets the WAF Service
+    template: httproute.yaml
+    set:
+      waf: {enabled: true}
+      edge:
+        hosts: {api: svc-api.example.org}
+    asserts:
+      - equal:
+          path: spec.rules
+          value:
+            - matches: [{path: {type: PathPrefix, value: /api}}]
+              backendRefs: [{name: svc-your-service-name-waf, port: 8080}]
+        documentIndex: 1
+
   - it: timeouts render only when set
     template: httproute.yaml
     documentIndex: 0

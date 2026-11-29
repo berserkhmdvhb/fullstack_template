@@ -48,6 +48,20 @@ tests:
           pattern: 'svc-api\.example\.org\s+\(empty\)'
       - matchSnapshotRaw: {}
 
+  - it: the api host prints one route line only, root keeps its two, and the WAF takes the api one when on
+    template: NOTES.txt
+    set:
+      waf: {enabled: true}
+      edge:
+        hosts: {api: svc-api.example.org}
+    asserts:
+      - matchRegexRaw:
+          pattern: 'svc-api\.example\.org\s+\^/api\(/\|\$\)\s+http://svc-your-service-name-waf\.app\.svc\.cluster\.local:8080\n'
+      - notMatchRegexRaw:
+          pattern: 'svc-api\.example\.org[^\n]*\n[^\n]*svc-api\.example\.org'
+      - matchRegexRaw:
+          pattern: 'your-service-name\.your-domain\.example\s+\(empty\)\s+http://svc-your-service-name-frontend'
+
   - it: a custom route shows up in the route table, and the WAF switch moves it
     template: NOTES.txt
     set:

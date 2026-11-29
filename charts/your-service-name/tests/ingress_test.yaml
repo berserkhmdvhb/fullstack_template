@@ -68,6 +68,24 @@ tests:
                 - {path: /api, pathType: Prefix, backend: {service: {name: svc-your-service-name-backend, port: {number: 8000}}}}
       - matchSnapshot: {}
 
+  - it: the api host has exactly one path, /api to the backend, and root keeps its two; the WAF takes it when on
+    template: ingress.yaml
+    set:
+      waf: {enabled: true}
+      edge:
+        hosts: {api: svc-api.example.org}
+    asserts:
+      - lengthEqual:
+          path: spec.rules[0].http.paths
+          count: 2
+      - equal:
+          path: spec.rules[0].http.paths[1]
+          value: {path: /, pathType: Prefix, backend: {service: {name: svc-your-service-name-frontend, port: {number: 3000}}}}
+      - equal:
+          path: spec.rules[1].http.paths
+          value:
+            - {path: /api, pathType: Prefix, backend: {service: {name: svc-your-service-name-waf, port: {number: 8080}}}}
+
   - it: className, annotations and TLS render when set
     template: ingress.yaml
     set:
