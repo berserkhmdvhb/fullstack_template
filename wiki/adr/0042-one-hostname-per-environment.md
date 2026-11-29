@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted. Amended 2026-11-29: the API docs moved under `/api`, the optional `api` host is composed from `EDGE_API_HOST`, the hostname plan names the hosts outside the cluster, and pages are paths (see Amended 2026-11-29, below).
+Accepted. Amended on 2026-11-29 (the API docs under /api, the api host, the hostname plan).
 
 ## Date
 
