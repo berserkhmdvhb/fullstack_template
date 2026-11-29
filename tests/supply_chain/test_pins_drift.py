@@ -399,6 +399,10 @@ def test_the_drift_job_is_blocking_and_filtered_on_pull_requests() -> None:
         "scripts/pins_refresh.py",
         ".github/workflows/reusable-pins.yml",
         ".github/workflows/pins-drift.yml",
+        ".github/workflows/release.yml",
+        ".github/actions/setup-backend/action.yml",
+        "scripts/github-settings.sh",
+        "scripts/ci/nested-actions-check.sh",
         "charts/your-service-name/ci/crds/sources.tsv",
     ):
         assert re.search(pattern, path), f"the pins filter misses {path}"
@@ -414,6 +418,16 @@ def test_the_drift_job_is_read_only_pinned_and_runs_the_check() -> None:
     assert "--check" in text
     assert "--base" in text
     assert "GITHUB_PATH" not in text
+
+
+def test_the_drift_job_checks_the_actions_that_pinned_actions_call() -> None:
+    steps = _pins_job()["steps"]
+    names = [s.get("name") for s in steps]  # type: ignore[attr-defined]
+    check = next(s for s in steps if "nested-actions-check.sh" in s.get("run", ""))  # type: ignore[attr-defined]
+    assert check["run"] == "scripts/ci/nested-actions-check.sh"
+    # After the checksum check, with the same read-only token.
+    assert names.index(check["name"]) > max(i for i, n in enumerate(names) if n and "checksums" in n)
+    assert check["env"] == {"GITHUB_TOKEN": "${{ github.token }}"}
 
 
 def test_a_weekly_run_checks_every_row() -> None:
