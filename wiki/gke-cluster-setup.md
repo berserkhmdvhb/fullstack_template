@@ -1085,7 +1085,7 @@ Both lines end with `yes no no no no`.
 
 #### 4. The GitHub environments and their variables
 
-Create the environments `drift-dev`, `drift-qa` and `drift-production` (**Settings → Environments → New environment**; the settings script doesn't, as with `preview`): **no required reviewers**, so the weekly run never waits, and deployment branches limited to `main`, the one ref the providers admit. Give each its own three variables: the two below and `EDGE_DOMAIN`, copied from the environment it checks (the drift render refuses the placeholder host). The cluster variables (`GCP_PROJECT_ID`, `GKE_CLUSTER`, `GKE_LOCATION`) come from the repository. With the GitHub CLI:
+Create the environments `drift-dev`, `drift-qa` and `drift-production` (**Settings → Environments → New environment**; the settings script doesn't, as with `preview`): **no required reviewers**, so the weekly run never waits, and deployment branches limited to `main`, the one ref the providers admit. Give each its own variables: the two below, `EDGE_DOMAIN` and, when the environment sets it, `EDGE_API_HOST`, copied from the environment it checks (the drift render refuses the placeholder host, and without `EDGE_API_HOST` it renders no `api` host, so it reports the host's route and `ALLOWED_HOSTS` as drift every week). The cluster variables (`GCP_PROJECT_ID`, `GKE_CLUSTER`, `GKE_LOCATION`) come from the repository. With the GitHub CLI:
 
 ```bash
 for env in dev qa production; do
@@ -1100,6 +1100,10 @@ for env in dev qa production; do
     gh variable set EDGE_DOMAIN --env "drift-${env}" -R "${GH_REPO}" --body "${edge_domain}"
   else
     printf '%s has no EDGE_DOMAIN: set it, then set the same value on drift-%s\n' "${env}" "${env}"
+  fi
+  edge_api_host="$(gh variable get EDGE_API_HOST --env "${env}" -R "${GH_REPO}" 2>/dev/null)"
+  if [[ -n "${edge_api_host}" ]]; then
+    gh variable set EDGE_API_HOST --env "drift-${env}" -R "${GH_REPO}" --body "${edge_api_host}"
   fi
 done
 gh variable set DRIFT_ENABLED -R "${GH_REPO}" --body true
