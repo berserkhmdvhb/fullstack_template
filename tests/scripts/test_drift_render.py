@@ -125,7 +125,11 @@ def test_the_api_host_is_composed_by_the_deployed_commits_deploy_path(tmp_path: 
     assert hosts == {
         "edge": {"hosts": {"root": "svc-dev.lab.example.org", "api": "svc-api-dev.lab.example.org"}}
     }
-    assert "svc-api-dev.lab.example.org" in (tmp_path / "render.yaml").read_text()
+    docs = [d for d in yaml.safe_load_all((tmp_path / "render.yaml").read_text()) if d]
+    carriers = [d for d in docs if d["kind"] == "ConfigMap" and "ALLOWED_HOSTS" in d["data"]]
+    assert len(carriers) == 1
+    allowed_hosts = {h.strip() for h in carriers[0]["data"]["ALLOWED_HOSTS"].split(",")}
+    assert {hosts["edge"]["hosts"]["root"], hosts["edge"]["hosts"]["api"]} <= allowed_hosts
 
 
 def test_a_bad_api_host_fails_the_drift_render(tmp_path: Path) -> None:
