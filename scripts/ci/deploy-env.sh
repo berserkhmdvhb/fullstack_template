@@ -35,6 +35,11 @@
 # <SERVICE_NAME>-<DEPLOY_ENV>.<EDGE_DOMAIN> for dev and qa, so the committed values keep their placeholder
 # domain and no real domain is committed (the placeholder guard then has nothing to refuse). Unset, the
 # committed hosts apply and the guard refuses a placeholder one.
+# EDGE_API_HOST (a GitHub environment variable; empty by default) adds the optional backend-only `api` host
+# under the same EDGE_DOMAIN: `true` composes <SERVICE_NAME>-api[-<DEPLOY_ENV>].<EDGE_DOMAIN> (no environment
+# part for production, as for the root host), or one lower-case DNS label gives <label>.<EDGE_DOMAIN>; it needs
+# EDGE_DOMAIN and may not equal the root host (scripts/ci/edge-api-host-lib.sh). On a preview only `true` is
+# accepted, and composes <SERVICE_NAME>-api-pr-<N>.<PREVIEW_DOMAIN>, one host per pull request.
 # PREVIEW_PR is refused with dev, qa and production; the test-only kind seam takes it too (the same
 # release and namespace names, the kind values instead of values.preview.yaml).
 set -Eeuo pipefail
@@ -42,6 +47,8 @@ set -Eeuo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=/dev/null
 source "$ROOT/scripts/ci/migration-job-lib.sh"
+# shellcheck source=/dev/null
+source "$ROOT/scripts/ci/edge-api-host-lib.sh"
 fail() { echo "::error::$*" >&2; exit 1; }
 
 for v in SERVICE_NAME DEPLOY_ENV CHART_DIR DEPLOY_IMAGES DIGESTS IMAGE_TAG HELM_TIMEOUT BACKEND_PORT API_VERSION; do
@@ -76,8 +83,9 @@ if [[ -n "$PREVIEW_PR" ]]; then
   domain="${PREVIEW_DOMAIN:-invalid}"
   [[ "$domain" =~ ^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\.)*[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$ ]] ||
     fail "PREVIEW_DOMAIN must be a lower-case DNS name"
-  jq -n --arg r "$RELEASE" --arg d "$domain" \
-    '{edge: {hosts: {root: "\($r).\($d)"}}}' > "$WORK_DIR/preview-hosts.json"
+  api_host="$(edge_api_host "$SERVICE_NAME" "-pr-${PREVIEW_PR}" "$domain" "${RELEASE}.${domain}" preview)" || exit 1
+  jq -n --arg r "$RELEASE" --arg d "$domain" --arg a "$api_host" \
+    '{edge: {hosts: ({root: "\($r).\($d)"} + (if $a == "" then {} else {api: $a} end))}}' > "$WORK_DIR/preview-hosts.json"
   env_values+=(-f "$WORK_DIR/preview-hosts.json")
   if [[ -n "${PREVIEW_DOMAIN:-}" ]]; then
     [[ -n "${CF_ACCESS_CLIENT_ID:-}" && -n "${CF_ACCESS_CLIENT_SECRET:-}" ]] ||
@@ -88,10 +96,15 @@ fi
 if [[ -z "$PREVIEW_PR" && -n "${EDGE_DOMAIN:-}" && "$DEPLOY_ENV" != kind ]]; then
   [[ "$EDGE_DOMAIN" =~ ^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\.)*[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$ ]] ||
     fail "EDGE_DOMAIN must be a lower-case DNS name"
-  host="${SERVICE_NAME}-${DEPLOY_ENV}.${EDGE_DOMAIN}"
-  [[ "$DEPLOY_ENV" != production ]] || host="${SERVICE_NAME}.${EDGE_DOMAIN}"
-  jq -n --arg h "$host" '{edge: {hosts: {root: $h}}}' > "$WORK_DIR/edge-hosts.json"
+  suffix="-${DEPLOY_ENV}"
+  [[ "$DEPLOY_ENV" != production ]] || suffix=""
+  host="${SERVICE_NAME}${suffix}.${EDGE_DOMAIN}"
+  api_host="$(edge_api_host "$SERVICE_NAME" "$suffix" "$EDGE_DOMAIN" "$host")" || exit 1
+  jq -n --arg h "$host" --arg a "$api_host" \
+    '{edge: {hosts: ({root: $h} + (if $a == "" then {} else {api: $a} end))}}' > "$WORK_DIR/edge-hosts.json"
   env_values+=(-f "$WORK_DIR/edge-hosts.json")
+elif [[ -z "$PREVIEW_PR" && -n "${EDGE_API_HOST:-}" && "$DEPLOY_ENV" != kind ]]; then
+  edge_api_host "$SERVICE_NAME" "" "" "" > /dev/null || exit 1  # EDGE_API_HOST needs EDGE_DOMAIN
 fi
 # The backend Service. The port-forwarded checks send its name as Host, as the frontend does
 # in-cluster: the backend refuses a Host that is not in the ALLOWED_HOSTS the chart renders.
