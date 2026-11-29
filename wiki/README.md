@@ -45,7 +45,7 @@ flowchart TB
 
     User -->|"HTTPS"| IC
     IC -->|"/ and /_next/static"| FE
-    IC -->|"/api/*, /docs"| API
+    IC -->|"/api/*"| API
     API --> SVC --> REPO --> DB
 ```
 

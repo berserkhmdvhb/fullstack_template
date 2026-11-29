@@ -371,20 +371,20 @@ FastAPI's default `HTTPValidationError`.
 ## OpenAPI Documentation
 
 The backend exposes interactive API documentation plus the machine-readable schema
-(the table below). **Swagger UI** (`/docs`) is the backend's own page
+(the table below). **Swagger UI** (`/api/docs`) is the backend's own page
 ([`api/routers/docs.py`](../src/your_service_name/backend/api/routers/docs.py)): it loads Swagger UI from the jsDelivr
-CDN at one exact version, with subresource integrity, and its init script from `/docs/init.js`, never inline. The
-frontend admits that CDN origin **only on `/docs`** — every other page stays CDN-free and nonce-only (see
+CDN at one exact version, with subresource integrity, and its init script from `/api/docs/init.js`, never inline. The
+frontend admits that CDN origin **only on `/api/docs`** — every other page stays CDN-free and nonce-only (see
 [Security: CSP](security.md#csp-details) and `frontend/proxy.ts`).
-Set `API_DOCS_URL=` (empty) to disable `/docs`. With `ENV=production` both `/docs` and
-`/openapi.json` are off unless `ALLOW_PRODUCTION_DOCS=true` (the frontend uses the committed
+Set `API_DOCS_URL=` (empty) to disable `/api/docs`. With `ENV=production` both `/api/docs` and
+`/api/openapi.json` are off unless `ALLOW_PRODUCTION_DOCS=true` (the frontend uses the committed
 snapshot, not the live schema). ReDoc is intentionally not shipped
-(it would need a CSP exemption of its own; `/docs` covers interactive docs).
+(it would need a CSP exemption of its own; `/api/docs` covers interactive docs).
 
 | Tool | URL (Local) | URL (Kubernetes) |
 |------|-------------|-------------------|
-| **Swagger UI** | `http://localhost:${BACKEND_PORT}/docs` | `https://your-service-name.your-domain.example/docs` |
-| **OpenAPI JSON** | `http://localhost:${BACKEND_PORT}/openapi.json` | `https://your-service-name.your-domain.example/openapi.json` |
+| **Swagger UI** | `http://localhost:${BACKEND_PORT}/api/docs` | `https://your-service-name.your-domain.example/api/docs` |
+| **OpenAPI JSON** | `http://localhost:${BACKEND_PORT}/api/openapi.json` | `https://your-service-name.your-domain.example/api/openapi.json` |
 | **Metrics** | `http://localhost:${METRICS_PORT}/metrics` (the launcher's metrics port, default `9102`; not on the API port) | cluster-internal only: the backend Service's `metrics` port, never the edge |
 
 The frontend uses `openapi.json` to generate typed TypeScript API client code:

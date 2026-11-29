@@ -64,7 +64,7 @@ echo "Host: ${BACKEND_HOST} | Port: ${BACKEND_PORT} | Metrics: ${METRICS_PORT:-9
 
 echo "▶️  Starting backend (the serve module) at http://localhost:${BACKEND_PORT}"
 echo "🔗 API base : http://localhost:${BACKEND_PORT}/api/${API_VERSION}"
-echo "🔗 Docs     : http://localhost:${BACKEND_PORT}/docs"
+echo "🔗 Docs     : http://localhost:${BACKEND_PORT}/api/docs"
 echo "🔗 Health   : http://localhost:${BACKEND_PORT}/api/${API_VERSION}/health"
 echo "Press Ctrl+C to stop the server (hot reload: ${BACKEND_RELOAD:-true})"
 

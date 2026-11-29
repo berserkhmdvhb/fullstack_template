@@ -5,7 +5,7 @@
 # - Starts backend (Uvicorn) and/or frontend (Streamlit / Next.js)
 # - 'all' starts backend + frontend together and health-waits each
 # - the Next.js server serves its own static assets (/_next/static, public/)
-# - FastAPI's /api, /docs, /openapi.json are proxied to the backend by the
+# - FastAPI's /api (data routes, docs, schema) is proxied to the backend by the
 #   Next.js frontend proxy (see frontend/proxy.ts); there is no separate
 #   reverse proxy.
 # - Prints developer-friendly URLs while keeping binds on 127.0.0.1
@@ -232,7 +232,7 @@ print_backend_banner() {
   local host="$1" port="$2" c; c="$(connect_host "$host")"
   echo; echo "▶️ Backend bind: http://${host}:${port}"
   echo " - API    : http://${c}:${port}/api/${API_VERSION}"
-  echo " - Docs   : http://${c}:${port}/docs"
+  echo " - Docs   : http://${c}:${port}/api/docs"
   echo " - Health : http://${c}:${port}/api/${API_VERSION}/health"
 }
 

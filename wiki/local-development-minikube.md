@@ -322,7 +322,7 @@ Then:
 | Surface | URL |
 | --- | --- |
 | Backend API | http://localhost:8000/api/v1/ |
-| Backend docs | http://localhost:8000/docs |
+| Backend docs | http://localhost:8000/api/docs |
 | Frontend | http://localhost:3000/ |
 
 ### ② make
@@ -647,7 +647,7 @@ helm status your-service-name -n your-service-name-local   # wait for the WAF po
 
 Then prove it through a port-forward to the WAF Service (`waf.service.port`, 8080 by
 default). Step 7's forward to the backend Service goes around the WAF. The WAF fronts the
-API surface (`/api`, `/docs`, `/openapi.json`):
+API surface (`/api`):
 
 ```bash
 kubectl port-forward -n your-service-name-local svc/your-service-name-waf 8080:8080

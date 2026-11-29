@@ -19,7 +19,7 @@ How the Next.js frontend is built, served, and deployed in production.
 
 ## Overview
 
-The frontend is built as a **Next.js standalone application** and served by the Node.js runtime via its own container image (`Dockerfile.frontend`). The same server serves the pages and the static assets (`/_next/static` and the files in `public/`); there is no separate static image. In Kubernetes the frontend runs as one Deployment behind the Ingress, which sends `/api`, `/docs` and `/openapi.json` to the backend and everything else here. A CDN in front (Cloudflare or any other) caches the hashed assets at the edge, which is where the load-time gain comes from.
+The frontend is built as a **Next.js standalone application** and served by the Node.js runtime via its own container image (`Dockerfile.frontend`). The same server serves the pages and the static assets (`/_next/static` and the files in `public/`); there is no separate static image. In Kubernetes the frontend runs as one Deployment behind the Ingress, which sends `/api` (the data routes, the docs and the schema) to the backend and everything else here. A CDN in front (Cloudflare or any other) caches the hashed assets at the edge, which is where the load-time gain comes from.
 
 ```mermaid
 flowchart TB

@@ -88,7 +88,7 @@ Security headers are applied in production via `next.config.ts` (the Content-Sec
 
 ### Known limitation: the frontend port exposes an internal URL
 
-On the paths it proxies to the backend (`/api/v1`, `/docs`, `/openapi.json`), Next.js adds an
+On the paths it proxies to the backend (`/api/v1`, `/api/docs`, `/api/openapi.json`), Next.js adds an
 `x-middleware-rewrite` response header that holds the backend's internal URL (for example
 `http://<release>-backend:8000/api/v1/health`). Next always sets it, and removing it in `proxy.ts` cancels
 the rewrite, so the frontend cannot drop it. It discloses internal topology (CWE-200, low severity).
@@ -122,12 +122,12 @@ server-side by `proxy.ts`) — no broad `https:` that would permit
 exfiltration to any endpoint. The frontend also serves a per-request nonce on
 `script-src` (see `proxy.ts`), so an *inline* script without that nonce is blocked.
 
-Interactive docs (`/docs`) are the one page that loads a third-party origin, and it is still strict:
+Interactive docs (`/api/docs`) are the one page that loads a third-party origin, and it is still strict:
 the backend serves its own Swagger UI page with **no inline script**. Swagger UI's CSS and bundle come
 from jsDelivr at one exact version, each pinned by a Subresource Integrity hash, and the init script is
-the backend's own `/docs/init.js`. The backend sends this page's CSP itself, on the page and on the script, and the frontend proxy passes it through (one policy, whoever serves `/docs`). So `/docs` alone adds only `https://cdn.jsdelivr.net` to `script-src`
+the backend's own `/api/docs/init.js`. The backend sends this page's CSP itself, on the page and on the script, and the frontend proxy passes it through (one policy, whoever serves `/api/docs`). So `/api/docs` alone adds only `https://cdn.jsdelivr.net` to `script-src`
 and `style-src`, with no `'unsafe-inline'` anywhere; every other page keeps the nonce-only policy.
-`/docs` can be disabled with `API_DOCS_URL=` (empty). The machine-readable schema at `/openapi.json` is
+`/api/docs` can be disabled with `API_DOCS_URL=` (empty). The machine-readable schema at `/api/openapi.json` is
 unaffected by that and stays available for non-browser consumers regardless of the interactive page.
 With `ENV=production` both are
 off unless `ALLOW_PRODUCTION_DOCS=true` (see
@@ -380,7 +380,7 @@ not API: it is not in the OpenAPI document, takes no authentication (browsers se
 - **Frontend.** With `CSP_REPORTING_ENABLED=true` (read per request by `frontend/proxy.ts`) the
   CSP gets `report-uri /api/v1/csp-report` and `report-to csp-endpoint`, and the response gets
   `Reporting-Endpoints: csp-endpoint="/api/v1/csp-report"`. Unset, nothing changes.
-- **The backend's `/docs`.** It sets its own CSP (`api/docs_page.py`), so with `CSP_REPORT_ENABLED` on the
+- **The backend's `/api/docs`.** It sets its own CSP (`api/docs_page.py`), so with `CSP_REPORT_ENABLED` on the
   backend adds the same `report-uri`, `report-to` and `Reporting-Endpoints` to the docs page and its init
   script. Off, they carry the plain CSP.
 - **Through the WAF.** CRS refuses both report content types (rule 920420) and scores a report's body
@@ -769,7 +769,7 @@ operational steps in
   scan is not wired into the script: it is the runbook's job, with ZAP's own scripts.
 - **WAF — Coraza (runtime).** An in-cluster **Coraza** proxy (Go, CNCF) runs as an
   Envoy wasm plugin with the **OWASP Core Rule Set**, fronting the API surface
-  (`/api`, `/docs`, `/openapi.json`) and filtering requests live. It is rendered by
+  (`/api`) and filtering requests live. It is rendered by
   the Helm chart (`charts/your-service-name/templates/waf-proxy.yaml`) and is
   **off by default** (`waf.enabled: false`) — no side effect until you enable it.
   The frontend's pages bypass it (they are not an injection target); with the WAF on, the

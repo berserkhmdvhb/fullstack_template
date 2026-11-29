@@ -174,7 +174,7 @@ flowchart TB
 |----------|---------|
 | **Deployment** | Backend (2-10 replicas), Frontend (2-5 replicas) |
 | **Service** | ClusterIP services for backend (:8000) and frontend (:3000) |
-| **Ingress** | Routes `/api`, `/docs` and `/openapi.json` to the backend and everything else to the frontend, with TLS and rate limiting |
+| **Ingress** | Routes `/api` (which holds the docs and the schema) to the backend and everything else to the frontend, with TLS and rate limiting |
 | **HPA** | Horizontal Pod Autoscaler (CPU/memory based) |
 | **PDB** | Pod Disruption Budget (minAvailable: 1) |
 | **NetworkPolicy** | Default deny + explicit allow rules |

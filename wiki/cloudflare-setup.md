@@ -715,8 +715,6 @@ For production, set `ENVIRONMENT="production"` and `EDGE_HOST="${SERVICE_NAME}.$
 For the default values, the NOTES for dev read as follows (the ports are the chart's defaults, `config.BACKEND_PORT` and `config.FRONTEND_PORT`; always copy yours from NOTES):
 
 ```text
-your-service-name-dev.<lab-domain>   ^/openapi\.json$    http://your-service-name-backend.your-service-name-dev.svc.cluster.local:8000
-your-service-name-dev.<lab-domain>   ^/docs(/|$)         http://your-service-name-backend.your-service-name-dev.svc.cluster.local:8000
 your-service-name-dev.<lab-domain>   ^/api(/|$)          http://your-service-name-backend.your-service-name-dev.svc.cluster.local:8000
 your-service-name-dev.<lab-domain>   (empty)             http://your-service-name-frontend.your-service-name-dev.svc.cluster.local:3000
 ```
@@ -726,18 +724,18 @@ your-service-name-dev.<lab-domain>   (empty)             http://your-service-nam
 | `edge.routes` entry | Path to enter | Matches |
 |---|---|---|
 | `PathPrefix` `/api` | `^/api(/\|$)` | `/api`, `/api/v1/health`; not `/apix` |
-| `Exact` `/openapi.json` | `^/openapi\.json$` | exactly that path |
+| `Exact` `/healthz` | `^/healthz$` | exactly that path |
 | `PathPrefix` `/` | empty | everything else: the catch-all |
 
 The pipe inside the table cell is escaped for Markdown only: enter `^/api(/|$)`.
 
-**The route table for each environment.** One host per environment, four routes each, added to the tunnel of the cluster that runs that environment (with one cluster, the same tunnel for all three; with a separate production cluster, production's go into its own tunnel, 9.1):
+**The route table for each environment.** One host per environment, two routes each, added to the tunnel of the cluster that runs that environment (with one cluster, the same tunnel for all three; with a separate production cluster, production's go into its own tunnel, 9.1):
 
 | Environment | Host | Routes, in this order |
 |---|---|---|
-| dev | `<SERVICE_NAME>-dev.<lab-domain>` | `^/openapi\.json$`, `^/docs(/\|$)`, `^/api(/\|$)` to the backend; empty to the frontend |
-| qa | `<SERVICE_NAME>-qa.<lab-domain>` | the same four, in the namespace `<SERVICE_NAME>-qa` |
-| production | `<SERVICE_NAME>.<prod-domain>` | the same four, in the namespace `<SERVICE_NAME>-production` |
+| dev | `<SERVICE_NAME>-dev.<lab-domain>` | `^/api(/\|$)` to the backend; empty to the frontend |
+| qa | `<SERVICE_NAME>-qa.<lab-domain>` | the same two, in the namespace `<SERVICE_NAME>-qa` |
+| production | `<SERVICE_NAME>.<prod-domain>` | the same two, in the namespace `<SERVICE_NAME>-production` |
 
 The Service URL of each is `http://<release>-backend.<namespace>.svc.cluster.local:<port>` or `http://<release>-frontend.<namespace>.svc.cluster.local:<port>`; with the WAF on (`waf.enabled`), the backend routes point at the WAF Service instead, and NOTES prints that.
 

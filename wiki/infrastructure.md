@@ -42,7 +42,7 @@ flowchart TB
 
     User["User"] -->|"HTTPS"| IC
     IC -->|"everything else"| FE
-    IC -->|"/api, /docs, /openapi.json"| BE
+    IC -->|"/api"| BE
     FE -->|"API calls"| BE
     BE --> PG
 ```
@@ -561,8 +561,8 @@ it empty otherwise. There is no `app` host: the schema refuses one.
 
 ### The routes list
 
-`edge.routes` in [`values.yaml`](../charts/your-service-name/values.yaml): `/api`, `/docs` and
-`/openapi.json` go to `backend`, everything else to `frontend`. The root host serves every route,
+`edge.routes` in [`values.yaml`](../charts/your-service-name/values.yaml): `/api` (the data routes, the
+docs at `/api/docs` and the schema at `/api/openapi.json`) goes to `backend`, everything else to `frontend`. The root host serves every route,
 the optional api host the `backend` routes only; there is no frontend-only host. `backend` is the API
 Service, or the WAF Service when `waf.enabled`. Gateway mode renders it into the HTTPRoutes, ingress mode into
 the Ingress rules.
@@ -571,16 +571,14 @@ In tunnel mode the same list is the tunnel's route table. `helm install` prints 
 again with `helm get notes <release> -n <namespace>`), one line per hostname and route, with the path
 as cloudflared matches it and the in-cluster URL to point the tunnel at. cloudflared reads a published
 route's path as an unanchored regular expression, so NOTES prints it anchored: a `PathPrefix` `/api`
-becomes `^/api(/|$)`, an `Exact` `/openapi.json` becomes `^/openapi\.json$`, and the `PathPrefix` `/`
+becomes `^/api(/|$)`, an `Exact` `/healthz` becomes `^/healthz$`, and the `PathPrefix` `/`
 is the catch-all, an empty path, printed last on its host, because the first matching route wins. The
 lines are sorted as the Gateway and Ingress modes match: exact paths first, then the longest prefix,
 whatever the order of `edge.routes`. The
 full table for the default values, release `svc` in namespace `app`, with no api host set (with
-`edge.hosts.api` set, the three `backend` lines repeat on that host):
+`edge.hosts.api` set, the `backend` line repeats on that host):
 
 ```text
-your-service-name.your-domain.example   ^/openapi\.json$  http://svc-your-service-name-backend.app.svc.cluster.local:8000
-your-service-name.your-domain.example   ^/docs(/|$)       http://svc-your-service-name-backend.app.svc.cluster.local:8000
 your-service-name.your-domain.example   ^/api(/|$)        http://svc-your-service-name-backend.app.svc.cluster.local:8000
 your-service-name.your-domain.example   (empty)           http://svc-your-service-name-frontend.app.svc.cluster.local:3000
 ```
@@ -821,7 +819,7 @@ Access services directly on their ports:
 |---------|-----|
 | **Backend API** | `http://localhost:8000` |
 | **Frontend** | `http://localhost:3000` |
-| **API Docs** | `http://localhost:8000/docs` |
+| **API Docs** | `http://localhost:8000/api/docs` |
 
 ### Volumes
 
