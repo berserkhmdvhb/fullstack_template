@@ -68,7 +68,7 @@ def contract_app(tmp_path_factory: pytest.TempPathFactory) -> Iterator[object]:
 
 @pytest.fixture
 def api_schema(contract_app: object) -> schemathesis.schemas.BaseSchema:
-    return schemathesis.openapi.from_asgi("/openapi.json", contract_app)
+    return schemathesis.openapi.from_asgi("/api/openapi.json", contract_app)
 
 
 schema = schemathesis.pytest.from_fixture("api_schema")

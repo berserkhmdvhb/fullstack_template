@@ -65,8 +65,8 @@ believes when it resolves the client IP; the model is in [Client IP](security.md
 | `API_VERSION` | str | `v1` | Active API version; must be one of the supported versions. | — |
 | `API_TITLE` | str | `Backend Title` | OpenAPI document title. | — |
 | `API_DESCRIPTION` | str | `Minimal FastAPI backend` | OpenAPI document description. | — |
-| `API_DOCS_URL` | str | (unset) | Path of the Swagger UI. Unset means `/docs` (off in production); an empty value turns it off. | Off unless ALLOW_PRODUCTION_DOCS=true; setting it to a path without that flag is refused. |
-| `OPENAPI_URL` | str | (unset) | Path of the OpenAPI JSON. Unset means `/openapi.json` (off in production); an empty value turns it off. | Off unless ALLOW_PRODUCTION_DOCS=true; setting it to a path without that flag is refused. |
+| `API_DOCS_URL` | str | (unset) | Path of the Swagger UI. Unset means `/api/docs` (off in production); an empty value turns it off. | Off unless ALLOW_PRODUCTION_DOCS=true; setting it to a path without that flag is refused. |
+| `OPENAPI_URL` | str | (unset) | Path of the OpenAPI JSON. Unset means `/api/openapi.json` (off in production); an empty value turns it off. | Off unless ALLOW_PRODUCTION_DOCS=true; setting it to a path without that flag is refused. |
 | `ALLOW_PRODUCTION_DOCS` | bool | `false` | Production only: allow the Swagger UI and the OpenAPI JSON to be served. | — |
 | `CORS_ORIGINS` | comma-separated list | (empty) | Comma-separated allowed origins. Empty means same-origin only. | Each origin must be a bare `scheme://host[:port]` (no path, no trailing slash). With CORS_ALLOW_CREDENTIALS=true it must be non-empty and must not contain `*`. |
 | `CORS_ALLOW_CREDENTIALS` | bool | `false` | Allow credentialed cross-origin requests. Outside production a `*` origin is dropped (with a warning) when this is on. | — |

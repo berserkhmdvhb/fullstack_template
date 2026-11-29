@@ -136,8 +136,8 @@ class TestProductionSwitch:
         monkeypatch.setenv("ENV", value)
         s = Settings()  # SQLite fallback, AUTH_MODE=none, docs on: all fine outside production
         assert not s.is_production
-        assert s.docs_url == "/docs"
-        assert s.openapi_url == "/openapi.json"
+        assert s.docs_url == "/api/docs"
+        assert s.openapi_url == "/api/openapi.json"
 
 
 class TestDatabase:
@@ -307,7 +307,7 @@ class TestDocs:
     ) -> None:
         _production(monkeypatch, ALLOW_PRODUCTION_DOCS="true")
         s = Settings()
-        assert (s.docs_url, s.openapi_url) == ("/docs", "/openapi.json")
+        assert (s.docs_url, s.openapi_url) == ("/api/docs", "/api/openapi.json")
 
     def test_the_flag_allows_custom_paths(self, monkeypatch: pytest.MonkeyPatch) -> None:
         _production(
@@ -331,8 +331,8 @@ class TestDocs:
             )
         )
         paths = {getattr(route, "path", "") for route in app.routes}
-        assert "/docs" not in paths
-        assert "/openapi.json" not in paths
+        assert "/api/docs" not in paths
+        assert "/api/openapi.json" not in paths
 
     def test_the_served_app_has_docs_routes_with_the_flag(self) -> None:
         app = create_app(
@@ -348,7 +348,8 @@ class TestDocs:
         )
         # No lifespan (no `with`): only the routing is under test, not the database.
         client = TestClient(app)
-        assert client.get("/openapi.json", headers={"Host": "api.example.com"}).status_code == 200  # noqa: PLR2004
+        res = client.get("/api/openapi.json", headers={"Host": "api.example.com"})
+        assert res.status_code == 200  # noqa: PLR2004
 
 
 class TestFailsLoudAtAppCreation:

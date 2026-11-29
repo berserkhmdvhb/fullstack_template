@@ -315,7 +315,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         install_tracing(app, settings)
 
     # --- Interactive docs (opt-in; off by default in production) ---------------------
-    # /openapi.json is mounted by FastAPI itself (openapi_url above).
+    # /api/openapi.json is mounted by FastAPI itself (openapi_url above).
     if settings.docs_url and settings.openapi_url:
         app.include_router(
             build_docs_router(
