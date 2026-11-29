@@ -97,3 +97,18 @@ tests:
     values: [../values.local.yaml]
     asserts:
       - notFailedTemplate: {}
+
+  - it: an api host equal to the root host fails the render
+    set:
+      edge:
+        hosts: {root: svc.example.org, api: svc.example.org}
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edge\.hosts\.api must differ from edge\.hosts\.root \(both are "svc\.example\.org"\)'
+
+  - it: an api host that differs from the root host renders
+    set:
+      edge:
+        hosts: {root: svc.example.org, api: svc-api.example.org}
+    asserts:
+      - notFailedTemplate: {}
