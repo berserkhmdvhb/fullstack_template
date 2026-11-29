@@ -436,6 +436,12 @@ applied_state() {
   [ ! -s "$LOG" ]
 }
 
+@test "--print-allowlist still refuses an unknown flag" {
+  run "$SCRIPT" --print-allowlist --bogus
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"unknown argument: --bogus"* ]]
+}
+
 @test "the selected-actions payload holds the nested actions" {
   run "$SCRIPT" --repo o/r --vars-file "$VARS"
   [ "$status" -eq 0 ]

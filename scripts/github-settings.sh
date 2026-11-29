@@ -59,6 +59,7 @@ ENV_VARS=" GCP_WIF_PROVIDER GCP_DEPLOYER_SA DEPLOY_MODE DEPLOY_URL EDGE_DOMAIN G
 # ACTIONS_APP_ID: the app that must produce the required check (default 15368, GitHub Actions).
 CONTROL_VARS=" REVIEWER_USER_ID ACTIONS_APP_ID "
 ENVS=(dev qa production release github-pages)
+PRINT_ALLOWLIST=0
 
 # --- the allow-list: the one source of truth, also printed by --print-allowlist ---
 # The allowlist is every action a `uses:` line names (local and docker:// skipped), as the full path
@@ -86,7 +87,7 @@ while (($#)); do
     --apply) MODE=apply ;;
     --diff) DIFF=1 ;;
     --template) TEMPLATE=1 ;;
-    --print-allowlist) allowlist; exit 0 ;;
+    --print-allowlist) PRINT_ALLOWLIST=1 ;;
     --repo) REPO="${2:-}"; shift ;;
     --vars-file) VARS_FILE="${2:-}"; shift ;;
     --backup-dir) BACKUP_DIR="${2:-}"; shift ;;
@@ -96,6 +97,7 @@ while (($#)); do
   esac
   shift
 done
+((PRINT_ALLOWLIST)) && { allowlist; exit 0; }
 [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "--repo <owner>/<repo> is required"
 OWNER="${REPO%%/*}"
 command -v jq >/dev/null || die "jq is required"
