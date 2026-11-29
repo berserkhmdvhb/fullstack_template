@@ -426,7 +426,9 @@ def test_the_drift_job_checks_the_actions_that_pinned_actions_call() -> None:
     check = next(s for s in steps if "nested-actions-check.sh" in s.get("run", ""))  # type: ignore[attr-defined]
     assert check["run"] == "scripts/ci/nested-actions-check.sh"
     # After the checksum check, with the same read-only token.
-    assert names.index(check["name"]) > max(i for i, n in enumerate(names) if n and "checksums" in n)
+    assert names.index(check["name"]) > max(
+        i for i, n in enumerate(names) if n and "checksums" in n
+    )
     assert check["env"] == {"GITHUB_TOKEN": "${{ github.token }}"}
 
 
