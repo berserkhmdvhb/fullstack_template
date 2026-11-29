@@ -153,7 +153,11 @@ def test_the_readme_badges_name_one_real_repository() -> None:
     repos = {m for rx in BADGE_REPO for m in re.findall(rx, readme)}
     assert len(repos) == 1, repos
     assert repos != {"your-org/your-repo"}
-    assert readme.startswith("# Fullstack Template\n")
+
+
+@TEMPLATE_ONLY
+def test_the_template_readme_is_titled_with_the_project_name() -> None:
+    assert (ROOT / "README.md").read_text(encoding="utf-8").startswith("# Fullstack Template\n")
 
 
 @TEMPLATE_ONLY
@@ -318,3 +322,24 @@ def test_a_readme_without_a_repository_is_unchanged(tmp_path: Path) -> None:
     _stamp(root)
     text = (root / "README.md").read_text(encoding="utf-8")
     assert text == _badge_readme("upstream-owner/upstream-repo")
+
+
+def test_a_repository_with_dots_hyphens_and_underscores_is_stamped_in_every_shape(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "README.md").write_text(_badge_readme("upstream-owner/upstream-repo"), encoding="utf-8")
+    _stamp(root, "--repository", "acme/my.shop_x-1")
+    text = (root / "README.md").read_text(encoding="utf-8")
+    assert text == _badge_readme("acme/my.shop_x-1")
+
+
+def test_stamping_twice_gives_the_same_readme(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "README.md").write_text(_badge_readme("upstream-owner/upstream-repo"), encoding="utf-8")
+    _stamp(root, "--repository", "acme/shop")
+    once = (root / "README.md").read_text(encoding="utf-8")
+    _stamp(root, "--repository", "acme/shop")
+    assert (root / "README.md").read_text(encoding="utf-8") == once
