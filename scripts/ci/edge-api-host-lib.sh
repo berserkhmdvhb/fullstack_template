@@ -25,7 +25,7 @@ edge_api_host() {
     fi
   elif [[ "$value" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]]; then
     if [[ -n "$preview" ]]; then
-      echo "::error::EDGE_API_HOST='${value}' is refused for a preview: every pull request would get the same host; use true, which names the host per pull request" >&2
+      echo "::error::EDGE_API_HOST='${value}' is a DNS label, refused for a preview: every preview would share that host. It is probably set at the repository level; set it per environment, or use true so previews compose <service>-api-pr-<N>" >&2
       return 1
     fi
     label="$value"

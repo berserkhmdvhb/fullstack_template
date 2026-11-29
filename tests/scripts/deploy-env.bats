@@ -594,7 +594,7 @@ api_hosts() { jq -c .edge.hosts "$WORK_DIR/edge-hosts.json"; }
   : > "$LOG"
   DEPLOY_ENV=preview PREVIEW_PR=7 EDGE_API_HOST=api run bash "$SCRIPT"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"EDGE_API_HOST"* && "$output" == *"preview"* && "$output" == *"every pull request"* ]]
+  [[ "$output" == *"EDGE_API_HOST"* && "$output" == *"preview"* && "$output" == *"every preview would share that host"* && "$output" == *"set it per environment, or use true"* ]]
   [ ! -s "$LOG" ]
 }
 
