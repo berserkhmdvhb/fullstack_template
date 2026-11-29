@@ -322,6 +322,13 @@ def test_the_kubeconfig_secret_reaches_only_a_with_and_is_removed_afterwards() -
         assert "kubeconfig" in last["run"]
 
 
+def test_each_deploy_step_passes_the_edge_domain_and_the_api_host_variables() -> None:
+    for name in DEPLOY_JOBS:
+        (step,) = [s for s in _jobs()[name]["steps"] if "deploy-env.sh" in s.get("run", "")]
+        assert step["env"]["EDGE_DOMAIN"] == "${{ vars.EDGE_DOMAIN }}", name
+        assert step["env"]["EDGE_API_HOST"] == "${{ vars.EDGE_API_HOST }}", name
+
+
 def test_no_run_script_interpolates_an_expression() -> None:
     for step in [*steps_of(_composite()), *steps_of(_dep()), *steps_of(_ops())]:
         assert "${{" not in step.get("run", ""), step.get("name")
