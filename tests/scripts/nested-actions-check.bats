@@ -176,6 +176,15 @@ STUB
   [[ "$output" == *"empty or has no top-level runs:"* ]]
 }
 
+@test "an empty body for a subpath action names the path once" {
+  uses acme/tools/sub
+  fixture acme/tools/sub ''
+  run "$SCRIPT"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"acme/tools/sub at "* ]]
+  [[ "$output" != *"subsub"* ]]
+}
+
 @test "a subpath of an already-listed repository fails when its full path isn't listed" {
   uses acme/wrap
   fixture acme/wrap $'runs:\n  steps:\n    - uses: github/codeql-action/unlisted@'"$SHA_B"

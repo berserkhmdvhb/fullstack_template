@@ -65,7 +65,7 @@ action_yml() {
     body="$(fetch_file "$o" "$r" "$sub" "$ref" "$name")" || rc=$?
     if ((rc == 0)); then
       if ! grep -qE '^runs:' <<<"$body"; then
-        echo "error: ${sub:+$o/$r/$sub}${sub:-$o/$r} at $ref: $name is empty or has no top-level runs:; refusing to treat it as having no nested uses" >&2
+        echo "error: $o/$r${sub:+/$sub} at $ref: $name is empty or has no top-level runs:; refusing to treat it as having no nested uses" >&2
         return 1
       fi
       printf '%s\n' "$body"
