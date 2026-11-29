@@ -33,7 +33,7 @@ Every step ends with a **Check**. Don't move on until it passes.
 5. [The model and its cost](#5-the-model-and-its-cost)
 6. [Optional: a review on each push](#6-optional-a-review-on-each-push)
 7. [Optional: ticket context](#7-optional-ticket-context)
-8. [Watch on the first run: the actions policies](#8-watch-on-the-first-run-the-actions-policies)
+8. [Watch on the first run: the actions policy](#8-watch-on-the-first-run-the-actions-policy)
 9. [Turn it off, or retire it](#9-turn-it-off-or-retire-it)
 
 ---
@@ -116,7 +116,7 @@ gh variable set PR_AGENT_ENABLED --body true --repo <owner>/<repo>
 **Check:** open a small pull request from a branch of this repository. `PR-Agent gate` passes, `PR-Agent review
 (advisory)` runs, and a review comment and a description comment appear. Comment `/help` on it: PR-Agent answers.
 A run that skips leaves a notice that says why (`PR-Agent skipped: …`). If `review` fails at its start with a policy
-error, see [section 8](#8-watch-on-the-first-run-the-actions-policies).
+error, see [section 8](#8-watch-on-the-first-run-the-actions-policy).
 
 ## 5. The model and its cost
 
@@ -161,23 +161,15 @@ that pins them with them. Accept that an issue's author can then steer the revie
 
 **Check:** on a pull request whose branch names an issue, the review mentions the ticket.
 
-## 8. Watch on the first run: the actions policies
+## 8. Watch on the first run: the actions policy
 
 > **Do now.**
 
-The `review` job's one step is a `docker://` image pinned by digest. Two repository policies that the settings script
-sets may refuse such a step; neither has been confirmed either way:
-
-- **Allowed actions.** The script allows only the actions the `uses:` lines name, and it skips `docker://`
-  references. If GitHub's "selected actions" policy also blocks a `docker://` step, `review` fails at its start,
-  before PR-Agent runs, with an error that the action is not allowed, and no comment appears. Add `pragent/pr-agent@*`
-  to the allowed patterns (**Settings → Actions → General**) and re-run the job. The script's `--apply` rewrites that
-  list from the `uses:` lines, so it drops the entry again: re-add it after each `--apply` until the script lists
-  `docker://` images.
-- **SHA pinning.** The script sets `sha_pinning_required`, which requires actions to be pinned to a full commit SHA.
-  If that policy refuses a `docker://` step pinned by digest, the symptom is the same. The policy is under
-  **Settings → Actions → General**, and the script sets it, so changing it by hand lasts only until the next
-  `--apply`.
+The repository's allowed-actions policy (**Settings → Actions → General**, set by the settings script) refuses a
+`uses: docker://` step. Two patterns were tried, `pragent/pr-agent@*` and `docker://pragent/pr-agent:*`, and neither
+allowed it. The `review` job's one step is therefore a `run:` step that starts the digest-pinned image with
+`docker run`; a `run:` step is not an action, so no allow-list entry is needed. If you added a `pragent` or `docker://`
+entry by hand, remove it.
 
 ([Managing GitHub Actions settings for a repository](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository).)
 

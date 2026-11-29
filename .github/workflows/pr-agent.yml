@@ -20,9 +20,11 @@ name: PR-Agent
 #   never reaches the job with the key.
 # - Nothing is checked out: PR-Agent reads the diff through the API and its settings (.pr_agent.toml) from the
 #   default branch, so no pull request code is fetched or run.
-# Pin: the image, by tag and digest, is what runs. The upstream action only builds
-# `FROM pragent/pr-agent:github_action`, a rolling tag, so pinning the action by SHA would still pull a
-# mutable image. Renovate moves the tag and digest, and the provenance line below with them (renovate.json5).
+# Pin: the image, by tag and digest, is what runs, started by `docker run` from a `run:` step. A
+# `uses: docker://` step was refused by the repository's allowed-actions policy, and neither `pragent/pr-agent@*`
+# nor `docker://pragent/pr-agent:*` allowed it, hence the `run:` step.
+# The upstream action only builds `FROM pragent/pr-agent:github_action`, a rolling tag. Renovate moves the
+# tag and digest in `IMAGE`, and the provenance line below with them (renovate.json5).
 # The image corresponds to release v0.50.0, commit e673a02076ce09a4726c3d0c3cc85780e59ca52b.
 on:
   pull_request:
@@ -116,11 +118,31 @@ jobs:
       issues: write # the replies to slash commands (pull request comments go through the issues API)
     steps:
       - name: Run PR-Agent
-        uses: docker://pragent/pr-agent:0.50.0-github_action@sha256:548e894a88071180832b2f4233f734d0acd0db1a879e2fcbaa70bac8b8372ebe
         env:
+          # renovate: image=pragent/pr-agent
+          IMAGE: pragent/pr-agent:0.50.0-github_action@sha256:548e894a88071180832b2f4233f734d0acd0db1a879e2fcbaa70bac8b8372ebe
           GITHUB_TOKEN: ${{ github.token }}
           ANTHROPIC.KEY: ${{ secrets.ANTHROPIC_KEY }}
           # On a pull request event: review and describe; code suggestions only on request (/improve).
           github_action_config.auto_review: "true"
           github_action_config.auto_describe: "true"
           github_action_config.auto_improve: "false"
+        # `-e NAME` copies a value from this step's environment, so no value is on the command line (dotted names
+        # are valid for Docker, not for a shell; `compgen -e` cannot list them, so they are named). Every GITHUB_* and
+        # RUNNER_* variable goes in too, as the old `docker://` step passed them; the event file is mounted
+        # and GITHUB_EVENT_PATH points at the mount, after the loop so it wins.
+        run: |
+          set -euo pipefail
+          names=()
+          while IFS= read -r name; do
+            names+=(-e "${name}")
+          done < <(compgen -e | grep -E '^(GITHUB|RUNNER)_' || true)
+          docker run --rm \
+            "${names[@]}" \
+            -e ANTHROPIC.KEY \
+            -e github_action_config.auto_review \
+            -e github_action_config.auto_describe \
+            -e github_action_config.auto_improve \
+            -e GITHUB_EVENT_PATH=/github/event.json \
+            -v "${GITHUB_EVENT_PATH}:/github/event.json:ro" \
+            "${IMAGE}"

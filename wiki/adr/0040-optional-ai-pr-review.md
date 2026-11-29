@@ -23,7 +23,7 @@ injection), sends code to a model provider, and costs money per run.
   requests; a `gate` job with no secret decides, and only then does the job with the key run;
 - one job with `contents: read`, `pull-requests: write` and `issues: write`; the model key a secret of its own
   environment, and no other secret; no pull-request code checked out or run;
-- the image pinned by tag and digest and run directly (`docker://`), visible to Renovate. The action at its pinned
+- the image pinned by tag and digest and run directly by `docker run` from a `run:` step (a `docker://` step was refused by the allowed-actions policy), visible to Renovate. The action at its pinned
   commit only builds `FROM pragent/pr-agent:github_action`, a rolling tag, so pinning the action by SHA alone would
   still run a mutable image; the workflow records the action commit the digest belongs to.
 

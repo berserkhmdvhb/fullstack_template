@@ -19,9 +19,7 @@ if TYPE_CHECKING:
 
 BASH: str = shutil.which("bash") or "/usr/bin/bash"
 NAME = "pr-agent.yml"
-IMAGE = re.compile(
-    r"^docker://pragent/pr-agent:(?P<tag>\d+\.\d+\.\d+-github_action)@sha256:[0-9a-f]{64}$"
-)
+IMAGE = re.compile(r"^pragent/pr-agent:(?P<tag>\d+\.\d+\.\d+-github_action)@sha256:[0-9a-f]{64}$")
 
 
 def _wf() -> dict[str, Any]:
@@ -30,6 +28,11 @@ def _wf() -> dict[str, Any]:
 
 def _job(key: str) -> dict[str, Any]:
     return cast("dict[str, Any]", _wf()["jobs"][key])
+
+
+def _review() -> dict[str, Any]:
+    (step,) = _job("review")["steps"]
+    return cast("dict[str, Any]", step)
 
 
 def _if(key: str) -> str:
@@ -248,20 +251,103 @@ def test_advisory_by_name_and_never_a_required_check() -> None:
         assert f"- `{_job(key)['name']}`" in advisory, key
 
 
-def test_one_step_the_digest_pinned_image_no_checkout_and_only_the_model_key() -> None:
-    (step,) = _job("review")["steps"]
-    assert IMAGE.match(step["uses"]), step["uses"]
+def test_one_run_step_the_digest_pinned_image_no_checkout_and_only_the_model_key() -> None:
+    step = _review()
+    # A `uses: docker://` step was refused by the allowed-actions policy; neither
+    # `pragent/pr-agent@*` nor `docker://pragent/pr-agent:*` allowed it.
+    assert "uses" not in step
     assert unpinned_uses(WORKFLOWS / NAME) == []
+    assert IMAGE.match(step["env"]["IMAGE"]), step["env"]["IMAGE"]
     assert step["env"]["GITHUB_TOKEN"] == "${{ github.token }}"  # noqa: S105 - an expression
+    assert step["env"]["ANTHROPIC.KEY"] == "${{ secrets.ANTHROPIC_KEY }}"
     secrets = re.findall(r"secrets\.(\w+)", (WORKFLOWS / NAME).read_text(encoding="utf-8"))
     assert secrets == ["ANTHROPIC_KEY"]
     assert "actions/checkout" not in (WORKFLOWS / NAME).read_text(encoding="utf-8")
     assert not [s for k in _wf()["jobs"] for s in _job(k)["steps"] if "with" in s]
 
 
+def test_the_image_is_written_once_and_the_script_runs_that_variable() -> None:
+    text = (WORKFLOWS / NAME).read_text(encoding="utf-8")
+    assert len(re.findall(r"pragent/pr-agent:\S+@sha256:", text)) == 1
+    assert "docker://" not in re.sub(r"(?m)^\s*#.*$", "", text)
+    run = _review()["run"]
+    assert "pragent" not in run
+    assert re.search(r'^\s+"\$\{IMAGE\}"\s*$', run, re.MULTILINE)
+    assert re.search(r"^\s*docker run --rm\b", run, re.MULTILINE)
+
+
+def test_the_run_step_starts_strict() -> None:
+    assert _review()["run"].startswith("set -euo pipefail\n")
+
+
+def test_the_run_step_passes_secrets_by_name_only_and_has_no_expression() -> None:
+    step = _review()
+    run = step["run"]
+    assert "${{" not in run
+    flags = re.findall(r"-e\s+(\S+)", run)
+    # Names alone are copied from the step's environment; a value would sit on the command line.
+    assert [f for f in flags if "=" in f] == ["GITHUB_EVENT_PATH=/github/event.json"]
+    assert "ANTHROPIC.KEY" in flags
+    assert "ANTHROPIC.KEY=" not in run
+    settings = {k for k in step["env"] if k.startswith("github_action_config.")}
+    assert settings == {
+        "github_action_config.auto_review",
+        "github_action_config.auto_describe",
+        "github_action_config.auto_improve",
+    }
+    assert settings <= set(flags)
+    # Every GITHUB_* and RUNNER_* variable follows, by name, in one array built from `compgen -e`.
+    assert 'names+=(-e "${name}")' in run
+    assert "compgen -e | grep -E '^(GITHUB|RUNNER)_'" in run
+    assert '"${names[@]}"' in run
+    # The explicit event path comes after the array, so it wins over the host's value.
+    assert run.index('"${names[@]}"') < run.index("-e GITHUB_EVENT_PATH=")
+
+
+def test_the_run_step_hands_docker_every_github_and_runner_name_never_a_value(
+    tmp_path: Path,
+) -> None:
+    stub = tmp_path / "bin"
+    stub.mkdir()
+    docker = stub / "docker"
+    docker.write_text(f'#!{BASH}\nprintf "%s\\n" "$@" > "{tmp_path}/args"\n', encoding="utf-8")
+    docker.chmod(0o755)
+    env = {
+        "PATH": f"{stub}:{os.environ['PATH']}",
+        "IMAGE": "img",
+        "GITHUB_EVENT_PATH": "/host/event.json",
+        "GITHUB_TOKEN": "sentinel-value",
+        "GITHUB_REPOSITORY": "o/r",
+        "RUNNER_TEMP": "/t",
+        "OTHER": "x",
+    }
+    done = subprocess.run(
+        [BASH, "-c", _review()["run"]], env=env, capture_output=True, text=True, check=False
+    )
+    assert done.returncode == 0, done.stderr
+    args = (tmp_path / "args").read_text(encoding="utf-8").split("\n")
+    for name in ("GITHUB_TOKEN", "GITHUB_REPOSITORY", "RUNNER_TEMP"):
+        assert args[args.index(name) - 1] == "-e"
+    assert "OTHER" not in args
+    assert not any("sentinel-value" in a for a in args)
+    # The override is the last value for the name, so it wins over the host path.
+    assert [a for a in args if a.startswith("GITHUB_EVENT_PATH=")] == [
+        "GITHUB_EVENT_PATH=/github/event.json"
+    ]
+    assert args.index("GITHUB_EVENT_PATH") < args.index("GITHUB_EVENT_PATH=/github/event.json")
+
+
+def test_the_run_step_mounts_the_event_file_read_only_and_points_the_runner_at_it() -> None:
+    run = _review()["run"]
+    mounts = re.findall(r"-v\s+(\S+)", run)
+    assert mounts == ['"${GITHUB_EVENT_PATH}:/github/event.json:ro"']
+    assert "-e GITHUB_EVENT_PATH=/github/event.json" in run
+    assert "--privileged" not in run
+    assert "docker.sock" not in run
+
+
 def test_renovate_versions_only_the_github_action_tags_of_the_image() -> None:
-    (step,) = _job("review")["steps"]
-    found = IMAGE.match(step["uses"])
+    found = IMAGE.match(_review()["env"]["IMAGE"])
     assert found
     rule = next(
         r for r in renovate()["packageRules"] if r.get("matchPackageNames") == ["pragent/pr-agent"]
@@ -317,14 +403,31 @@ def test_the_switch_and_the_secret_are_in_the_single_list() -> None:
     assert "| `ANTHROPIC_KEY` | **secret** | environment `ai-review`" in table
 
 
-def test_renovate_moves_the_release_commit_line_with_the_image() -> None:
-    (step,) = _job("review")["steps"]
-    found = IMAGE.match(step["uses"])
+def test_renovate_tracks_the_image_env_value_as_a_docker_dependency() -> None:
+    """The github-actions manager no longer sees the image (not a `uses:`): a custom one must."""
+    found = IMAGE.match(_review()["env"]["IMAGE"])
     assert found
     (manager,) = [
         m
         for m in renovate()["customManagers"]
-        if any("pr-agent" in f for f in m["managerFilePatterns"])
+        if any("pr-agent" in f for f in m["managerFilePatterns"]) and "depNameTemplate" not in m
+    ]
+    assert manager["datasourceTemplate"] == "docker"
+    (pattern,) = manager["matchStrings"]
+    line = _compile(pattern).search((WORKFLOWS / NAME).read_text(encoding="utf-8"))
+    assert line
+    assert line["depName"] == "pragent/pr-agent"
+    assert line["currentValue"] == found["tag"]
+    assert re.fullmatch(r"sha256:[0-9a-f]{64}", line["currentDigest"])
+
+
+def test_renovate_moves_the_release_commit_line_with_the_image() -> None:
+    found = IMAGE.match(_review()["env"]["IMAGE"])
+    assert found
+    (manager,) = [
+        m
+        for m in renovate()["customManagers"]
+        if any("pr-agent" in f for f in m["managerFilePatterns"]) and "depNameTemplate" in m
     ]
     assert manager["datasourceTemplate"] == "github-tags"
     assert manager["depNameTemplate"] == "The-PR-Agent/pr-agent"

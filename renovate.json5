@@ -201,6 +201,17 @@
       "datasourceTemplate": "docker"
     },
     {
+      // The PR-Agent image of .github/workflows/pr-agent.yml: a `docker run` step's `IMAGE` env value, which the
+      // github-actions manager cannot see (a `uses: docker://` step is refused by the allowed-actions policy).
+      "customType": "regex",
+      "description": "The PR-Agent image, by tag and digest",
+      "managerFilePatterns": ["/^\\.github/workflows/pr-agent\\.yml$/"],
+      "matchStrings": [
+        "# renovate: image=[^\\n]*\\n\\s*IMAGE: (?<depName>[^:\\s]+):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[0-9a-f]{64})"
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
       // The provenance line of .github/workflows/pr-agent.yml: the PR-Agent release (tag and commit) its image
       // corresponds to. Nothing runs it; it moves with the image in the pr-agent group below.
       "customType": "regex",
@@ -316,7 +327,7 @@
       "pinDigests": true
     },
     {
-      // .github/workflows/pr-agent.yml runs the PR-Agent image by tag and digest (docker://, the github-actions manager).
+      // .github/workflows/pr-agent.yml runs the PR-Agent image by tag and digest from the `IMAGE` env value (the custom manager above, datasource docker).
       // Only the `<X.Y.Z>-github_action` tags are versions: the rolling `github_action` tag and the other image variants
       // are never proposed. Read the release notes: a new version can change what is sent to the model provider.
       "description": "PR-Agent's GitHub Action image follows its X.Y.Z-github_action tags",
