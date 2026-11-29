@@ -283,6 +283,9 @@ def test_the_repository_is_stamped_into_the_docs_site_config(tmp_path: Path) -> 
     assert '"repository": "acme/shop"' in (root / "docs-site/site.json").read_text("utf-8")
 
 
+BADGE_URL_COUNT = 4  # the CI badge and its link, the Scorecard badge and its link
+
+
 def _badge_readme(repo: str) -> str:
     return (
         "# Title\n\n"
@@ -302,7 +305,7 @@ def test_the_badges_are_stamped_whatever_repository_they_name(tmp_path: Path, ol
     out = _stamp(root, "--repository", "acme/shop")
     text = (root / "README.md").read_text(encoding="utf-8")
     assert text.startswith(_badge_readme("acme/shop").split("Prose:")[0])
-    assert text.count("acme/shop") == 4
+    assert text.count("acme/shop") == BADGE_URL_COUNT
     assert "upstream-owner" not in text
     assert text.endswith("Prose: replace your-org/your-repo with your own.\n")
     assert "README.md" in out.stdout
