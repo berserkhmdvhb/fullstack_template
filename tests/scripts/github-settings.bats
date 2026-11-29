@@ -425,6 +425,31 @@ applied_state() {
   [[ "$output" != *'pragent'* ]]  # a docker:// step is pinned by digest, not an allowlisted action
 }
 
+@test "--print-allowlist lists the derived and the nested patterns, one per line, with no API call" {
+  run "$SCRIPT" --print-allowlist
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'actions/attest@*\n'* ]]
+  [[ "$output" == *$'actions/checkout@*\n'* ]]
+  [[ "$output" == *$'github/codeql-action/init@*\n'* ]]
+  [[ "$output" != *'"'* ]]
+  [ -z "$(printf '%s\n' "$output" | sort | uniq -d)" ]
+  [ ! -s "$LOG" ]
+}
+
+@test "--print-allowlist still refuses an unknown flag" {
+  run "$SCRIPT" --print-allowlist --bogus
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"unknown argument: --bogus"* ]]
+}
+
+@test "the selected-actions payload holds the nested actions" {
+  run "$SCRIPT" --repo o/r --vars-file "$VARS"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"actions/attest@*"'* ]]
+  run "$SCRIPT" --repo o/r --vars-file "$VARS" --apply
+  grep -q 'BODY {"github_owned_allowed":false.*"actions/attest@\*"' "$LOG"
+}
+
 @test "secrets are never set and are listed for the owner" {
   run "$SCRIPT" --repo o/r --vars-file "$VARS" --apply
   [ "$status" -eq 0 ]

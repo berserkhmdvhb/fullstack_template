@@ -279,6 +279,23 @@ def test_every_tool_download_retries_and_times_out() -> None:
             assert flag in line, (flag, line)
 
 
+def test_the_nested_actions_check_retries_and_times_out() -> None:
+    # A flaky mirror must not fail the pins job on one try, and a stall must not hang it.
+    text = (REPO / "scripts" / "ci" / "nested-actions-check.sh").read_text().replace("\\\n", " ")
+    lines = [line for line in text.splitlines() if "curl " in line and "$(" in line]
+    assert lines
+    for line in lines:
+        for flag in (
+            "--retry ",
+            "--retry-connrefused",
+            "--connect-timeout ",
+            "--speed-limit ",
+            "--speed-time ",
+            "--max-time ",
+        ):
+            assert flag in line, (flag, line)
+
+
 def test_no_workflow_installs_the_system_deps_directly() -> None:
     github = REPO / ".github"
     hits = [
