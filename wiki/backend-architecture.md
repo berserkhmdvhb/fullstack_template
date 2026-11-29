@@ -250,7 +250,7 @@ flowchart LR
 
 - **Primary**: PostgreSQL via `asyncpg` (async I/O)
 - **Fallback**: SQLite via `aiosqlite` (when `DATABASE_URL` is not set)
-- **Session management**: Yield pattern with commit/rollback in `get_session()`
+- **Session management**: Yield pattern with commit/rollback in `get_session()`, function-scoped so the commit lands before the response ([Session Management](./database.md#session-management))
 
 ### Models
 

@@ -130,6 +130,9 @@ async def get_session() -> AsyncGenerator[AsyncSession, None]:
         await session.close()
 ```
 
+`DbSession` declares it `Depends(get_session, scope="function")`, so the commit runs before the response is sent. With the
+default scope the response goes out first, and a client that reads back at once can miss its own write.
+
 ---
 
 ## Alembic Migrations
