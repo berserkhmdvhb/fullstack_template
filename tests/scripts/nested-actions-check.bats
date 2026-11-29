@@ -107,20 +107,19 @@ STUB
 @test "the token goes in a header file and never in the output or the command line" {
   stub_curl
   uses acme/wrap
-  export GITHUB_TOKEN=ghs_secrettoken123
-  run "$SCRIPT"
+  run env GITHUB_TOKEN=ghs_secrettoken123 "$SCRIPT"
   [ "$status" -eq 0 ]
   [[ "$output" != *ghs_secrettoken123* ]]
   grep -q 'raw.githubusercontent.com/acme/wrap/1111' "$CURL_LOG"
   grep -q 'Authorization: Bearer ghs_secrettoken123' "$CURL_LOG"
-  ! grep -E '^curl .*ghs_secrettoken123' "$CURL_LOG"
+  run grep -E '^curl .*ghs_secrettoken123' "$CURL_LOG"
+  [ "$status" -eq 1 ]
 }
 
 @test "a server error after the retries fails closed and does not leak the token" {
   stub_curl
   uses acme/wrap
-  export GITHUB_TOKEN=ghs_secrettoken123 CURL_CODE=503
-  run "$SCRIPT"
+  run env GITHUB_TOKEN=ghs_secrettoken123 CURL_CODE=503 "$SCRIPT"
   [ "$status" -eq 1 ]
   [[ "$output" == *"failed (HTTP 503)"* ]]
   [[ "$output" != *ghs_secrettoken123* ]]
