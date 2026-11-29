@@ -253,7 +253,8 @@ def test_advisory_by_name_and_never_a_required_check() -> None:
 
 def test_one_run_step_the_digest_pinned_image_no_checkout_and_only_the_model_key() -> None:
     step = _review()
-    # A `uses: docker://` step was refused by the allowed-actions policy; two patterns did not help.
+    # A `uses: docker://` step was refused by the allowed-actions policy; neither
+    # `pragent/pr-agent@*` nor `docker://pragent/pr-agent:*` allowed it.
     assert "uses" not in step
     assert unpinned_uses(WORKFLOWS / NAME) == []
     assert IMAGE.match(step["env"]["IMAGE"]), step["env"]["IMAGE"]

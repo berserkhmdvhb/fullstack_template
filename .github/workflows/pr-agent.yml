@@ -22,7 +22,8 @@ name: PR-Agent
 #   default branch, so no pull request code is fetched or run.
 # Pin: the image, by tag and digest, is what runs, started by `docker run` from a `run:` step. A
 # `uses: docker://` step was refused by the repository's allowed-actions policy, and neither `pragent/pr-agent@*`
-# nor `docker://pragent/pr-agent:*` allowed it, hence the `run:` step. The upstream action only builds `FROM pragent/pr-agent:github_action`, a rolling tag. Renovate moves the
+# nor `docker://pragent/pr-agent:*` allowed it, hence the `run:` step.
+# The upstream action only builds `FROM pragent/pr-agent:github_action`, a rolling tag. Renovate moves the
 # tag and digest in `IMAGE`, and the provenance line below with them (renovate.json5).
 # The image corresponds to release v0.50.0, commit e673a02076ce09a4726c3d0c3cc85780e59ca52b.
 on:
