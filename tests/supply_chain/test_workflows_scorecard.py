@@ -2,9 +2,19 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, cast
 
+import pytest
+
 from tests.supply_chain._workflows import REPO, WORKFLOWS, unpinned_uses, workflow
+from tests.utils.template_tree import is_template
+
+# An adopted copy has stamped the template's placeholders already.
+TEMPLATE_ONLY = pytest.mark.skipif(
+    not is_template(REPO),
+    reason="an adopted copy: the template's placeholders are already stamped",
+)
 
 APPROVED = {
     "actions/checkout",
@@ -99,10 +109,20 @@ def test_sarif_goes_to_code_scanning_and_an_artifact() -> None:
     assert art["path"] == "results.sarif"
 
 
-def test_readme_has_the_scorecard_badge_with_placeholders() -> None:
+def test_readme_has_the_scorecard_badge_and_its_link_on_one_repository() -> None:
     readme = (REPO / "README.md").read_text(encoding="utf-8")
-    assert (
-        "[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/"
-        "your-org/your-repo/badge)]"
-        "(https://scorecard.dev/viewer/?uri=github.com/your-org/your-repo)"
-    ) in readme
+    image = re.search(
+        r"\(https://api\.scorecard\.dev/projects/github\.com/([^/\s]+/[^/\s]+)/badge\)", readme
+    )
+    link = re.search(
+        r"\(https://scorecard\.dev/viewer/\?uri=github\.com/([^/\s)]+/[^/\s)]+)\)", readme
+    )
+    assert image
+    assert link
+    assert image[1] == link[1]
+
+
+@TEMPLATE_ONLY
+def test_the_template_readme_scorecard_badge_is_not_the_placeholder() -> None:
+    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    assert "scorecard.dev/projects/github.com/your-org/your-repo" not in readme
