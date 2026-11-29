@@ -46,16 +46,16 @@ async def test_backend_health() -> None:
 @pytest.mark.live
 @pytest.mark.asyncio
 async def test_backend_docs_accessible() -> None:
-    """Validate FastAPI /docs and /openapi.json are reachable on the backend."""
+    """Validate FastAPI /api/docs and /api/openapi.json are reachable on the backend."""
     host: Final[str] = os.getenv("BACKEND_HOST", "127.0.0.1")
     port: Final[str] = os.getenv("BACKEND_PORT", "8000")
     base_url: Final[str] = f"http://{host}:{port}"
 
     async with _client(base_url=base_url, timeout=5.0) as client:
-        docs = await client.get("/docs")
+        docs = await client.get("/api/docs")
         assert docs.status_code == status.HTTP_200_OK
 
-        openapi = await client.get("/openapi.json")
+        openapi = await client.get("/api/openapi.json")
         assert openapi.status_code == status.HTTP_200_OK
 
 

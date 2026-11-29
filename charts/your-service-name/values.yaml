@@ -371,13 +371,13 @@ edge:
   # name in the host lets many services share one domain. A flagship service may take the apex.
   # Set `api` (`<service>-api[-<env>].<domain>`) only for a backend-only host for clients that
   # are not a browser and need their own rules (rate limit, Access policy); empty renders nothing.
+  # Committed values hold no real domain, so set the `EDGE_API_HOST` variable per environment, not
+  # this key (wiki/cloudflare-setup.md section 9.5).
   hosts:
     root: your-service-name.your-domain.example
     api: ""
   routes:
     - {path: /api, match: PathPrefix, service: backend}
-    - {path: /docs, match: PathPrefix, service: backend}
-    - {path: /openapi.json, match: Exact, service: backend}
     - {path: /, match: PathPrefix, service: frontend}
   # Who may reach the app Pods, per mode (templates/network-policy.yaml). The peers reach the
   # frontend on its port, and the backend on its port (or, with waf.enabled, only the WAF).
@@ -466,8 +466,8 @@ networkPolicy:
 
 # ---- Web Application Firewall (WAF) --------------------------------------
 # In-cluster Coraza WAF (Go, CNCF) running as an Envoy wasm plugin with the OWASP
-# Core Rule Set — a reverse proxy that fronts the API surface (/api, /docs,
-# /openapi.json), see templates/waf-proxy.yaml. OFF BY DEFAULT: waf.enabled=false
+# Core Rule Set — a reverse proxy that fronts the API surface (/api, which holds
+# the docs and the schema), see templates/waf-proxy.yaml. OFF BY DEFAULT: waf.enabled=false
 # renders nothing extra and the edge routes straight to the backend, so there
 # is no side effect until you turn it on. Enable on QA/production to filter
 # SQLi/XSS/etc. at the edge. The UI/static tiers bypass it (not SQLi targets).

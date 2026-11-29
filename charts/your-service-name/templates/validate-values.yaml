@@ -145,6 +145,10 @@
 {{- if hasKey .Values.config "HSTS_ENABLED" }}
 {{- fail (printf "%s: config.HSTS_ENABLED must not be set: edge.hsts (app, edge or auto) decides who sends Strict-Transport-Security and sets the backend's HSTS_ENABLED from it." (include "chart.fullname" .)) }}
 {{- end }}
+{{- /* The api host is a second hostname: the same name as the root host would route both to one place. */ -}}
+{{- if and .Values.edge.hosts.api (eq (lower .Values.edge.hosts.api) (lower .Values.edge.hosts.root)) }}
+{{- fail (printf "%s: edge.hosts.api must differ from edge.hosts.root (both are %q); leave api empty, or give the backend-only host its own name." (include "chart.fullname" .) .Values.edge.hosts.root) }}
+{{- end }}
 {{- /*
   Deploy-time placeholder guard (guards.rejectPlaceholders; the deploy script sets it). Every CI
   render leaves it off, so the template's own placeholders keep rendering there. It collects every

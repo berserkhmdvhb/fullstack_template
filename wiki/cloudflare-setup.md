@@ -112,13 +112,18 @@ Always **one label** under the zone. The free Universal SSL certificate covers `
 
 | Hostname | Serves | Access | When |
 |---|---|---|---|
-| `<prod-domain>`, `www.<prod-domain>` | your public site | public | at publish |
+| `<prod-domain>`, `www.<prod-domain>` | reserved for your public site | public | at publish |
+| `docs.<domain>` | optional: the docs site, a GitHub Pages custom domain: a **DNS-only** `CNAME` to `<owner>.github.io` ([GitHub Pages setup](./github-pages-setup.md#5-optional-a-custom-domain)) | public | when you publish the docs site |
+| `status.<domain>` | optional: an external status provider's `CNAME`, never on the cluster, so it stays up when the cluster doesn't | public | if you run a status page |
 | `hello.<lab-domain>` | a temporary test service for this guide | the lab wildcard | removed at the end of section 8 |
 | `<SERVICE_NAME>-dev.<lab-domain>`, `<SERVICE_NAME>-qa.<lab-domain>` | the template app's dev and qa environments: one host each, the `edge.hosts.root` of each environment (the whole app on one origin; an optional `<SERVICE_NAME>-api[-<env>].<domain>` is a backend-only host, see [Infrastructure](./infrastructure.md#edge-hostnames)) | the lab wildcard | when the pipeline deploys it |
+| `<SERVICE_NAME>-api[-<env>].<domain>`, or one label such as `api.<prod-domain>` | optional: the `api` host, which serves the backend's `/api` routes only ([the `api` host](#95-optional-the-api-host)) | public with the 6.5 rate limit, or a service token | only if you set `EDGE_API_HOST` |
 | `<SERVICE_NAME>.<prod-domain>` | the production environment | its own Access application until you launch | when the pipeline deploys it |
 | `<SERVICE_NAME>-pr-<N>.<lab-domain>` | optional pull request previews | the previews' application (9.2) | only if you turn previews on ([CI/CD, Pull request previews](./ci-cd.md#pull-request-previews)) |
 
 The deploy composes the dev, qa and production host from the `EDGE_DOMAIN` environment variable (9.3), so no real domain is ever committed.
+
+Pages such as `/about` are paths on the app's host, never hosts of their own.
 
 **Check the TLD.** Cloudflare Registrar sells a fixed list of TLDs: <https://www.cloudflare.com/tld-policies/>. For a TLD it does not sell, such as `.lu` or `.eu`, you register elsewhere and onboard the domain (5.2). A `.dev` or `.app` domain is on the browsers' HSTS preload list, so browsers use HTTPS only and the staged HSTS rollout of section 11 does not apply to it.
 
@@ -262,7 +267,7 @@ If you turn on **Email Routing**, for example to forward `hello@<domain>` to you
 
 ### 6.5 A rate limit on the production API
 
-The free plan includes one rate-limiting rule. Spend it on the production API, the one path attackers hit hardest. Under **Security → Security rules → Create rule → Rate limiting rules** of the production zone:
+The free plan includes one rate-limiting rule. Spend it on the production API, the one path attackers hit hardest. It covers the optional `api` host ([9.5](#95-optional-the-api-host)) too. Under **Security → Security rules → Create rule → Rate limiting rules** of the production zone:
 
 | Field | Value |
 |---|---|
@@ -272,7 +277,7 @@ The free plan includes one rate-limiting rule. Spend it on the production API, t
 | Requests, period | for example 100 requests per **10 seconds**, the only period the free plan has |
 | Action, duration | **Block** for 10 seconds, the free plan's only duration |
 
-The backend has its own per-client limit ([Security](./security.md#rate-limiting)); this one stops a flood before it reaches the tunnel. Because it cannot name a host, the rule applies to `/api` on every host of that zone, and the frontend's other paths are not covered. See [Cloudflare's rate limiting rules](https://developers.cloudflare.com/waf/rate-limiting-rules/).
+The backend has its own per-client limit ([Security](./security.md#rate-limiting)); this one stops a flood before it reaches the tunnel. Because it cannot name a host, the rule applies to `/api` on every host of that zone, the `api` host included, and the frontend's other paths are not covered. See [Cloudflare's rate limiting rules](https://developers.cloudflare.com/waf/rate-limiting-rules/).
 
 **Check:**
 
@@ -592,7 +597,7 @@ See [Cloudflare's tunnel notifications](https://developers.cloudflare.com/cloudf
 
 ### 9.1 Production stays behind Access until launch
 
-Dev and qa are covered by the lab wildcard (8.4). Production lives on the production domain, which has no wildcard, so give its host its own application **before** its route exists. **Zero Trust → Access controls → Applications → Create new application → Self-hosted and private → Add public hostname**: name `<service>-production`, subdomain `<SERVICE_NAME>`, domain `<prod-domain>`, policy `owner`. At launch, delete this application and only this one (9.5). Record its ID, replacing the text in quotes:
+Dev and qa are covered by the lab wildcard (8.4). Production lives on the production domain, which has no wildcard, so give its host its own application **before** its route exists. **Zero Trust → Access controls → Applications → Create new application → Self-hosted and private → Add public hostname**: name `<service>-production`, subdomain `<SERVICE_NAME>`, domain `<prod-domain>`, policy `owner`. At launch, delete this application and only this one (9.6). Record its ID, replacing the text in quotes:
 
 ```bash
 printf 'export ACCESS_APP_PROD_ID="%s"\n' "paste-the-application-id" >> ~/cloudflare-setup.env
@@ -674,7 +679,7 @@ gh variable set EDGE_DOMAIN --env qa --body "${LAB_DOMAIN}" -R "${GH_REPO}"
 gh variable set EDGE_DOMAIN --env production --body "${DOMAIN}" -R "${GH_REPO}"
 ```
 
-Each command prints a confirmation line. The settings script can set the same variables from its vars file, as `ENV_dev_EDGE_DOMAIN` and so on ([GitHub repository settings](./github-repository-settings.md)). An optional backend-only host (`edge.hosts.api`) is not composed: leave it empty.
+Each command prints a confirmation line. The settings script can set the same variables from its vars file, as `ENV_dev_EDGE_DOMAIN` and so on ([GitHub repository settings](./github-repository-settings.md)). The optional backend-only `api` host has its own variable, `EDGE_API_HOST`: see [9.5](#95-optional-the-api-host). Leave it empty for now.
 
 **The app's settings,** in each `values.<env>.yaml` (no secrets and no domains):
 
@@ -715,8 +720,6 @@ For production, set `ENVIRONMENT="production"` and `EDGE_HOST="${SERVICE_NAME}.$
 For the default values, the NOTES for dev read as follows (the ports are the chart's defaults, `config.BACKEND_PORT` and `config.FRONTEND_PORT`; always copy yours from NOTES):
 
 ```text
-your-service-name-dev.<lab-domain>   ^/openapi\.json$    http://your-service-name-backend.your-service-name-dev.svc.cluster.local:8000
-your-service-name-dev.<lab-domain>   ^/docs(/|$)         http://your-service-name-backend.your-service-name-dev.svc.cluster.local:8000
 your-service-name-dev.<lab-domain>   ^/api(/|$)          http://your-service-name-backend.your-service-name-dev.svc.cluster.local:8000
 your-service-name-dev.<lab-domain>   (empty)             http://your-service-name-frontend.your-service-name-dev.svc.cluster.local:3000
 ```
@@ -726,18 +729,18 @@ your-service-name-dev.<lab-domain>   (empty)             http://your-service-nam
 | `edge.routes` entry | Path to enter | Matches |
 |---|---|---|
 | `PathPrefix` `/api` | `^/api(/\|$)` | `/api`, `/api/v1/health`; not `/apix` |
-| `Exact` `/openapi.json` | `^/openapi\.json$` | exactly that path |
+| `Exact` `/healthz` | `^/healthz$` | exactly that path (a custom route you would add; not a default) |
 | `PathPrefix` `/` | empty | everything else: the catch-all |
 
 The pipe inside the table cell is escaped for Markdown only: enter `^/api(/|$)`.
 
-**The route table for each environment.** One host per environment, four routes each, added to the tunnel of the cluster that runs that environment (with one cluster, the same tunnel for all three; with a separate production cluster, production's go into its own tunnel, 9.1):
+**The route table for each environment.** One host per environment, two routes each, added to the tunnel of the cluster that runs that environment (with one cluster, the same tunnel for all three; with a separate production cluster, production's go into its own tunnel, 9.1):
 
 | Environment | Host | Routes, in this order |
 |---|---|---|
-| dev | `<SERVICE_NAME>-dev.<lab-domain>` | `^/openapi\.json$`, `^/docs(/\|$)`, `^/api(/\|$)` to the backend; empty to the frontend |
-| qa | `<SERVICE_NAME>-qa.<lab-domain>` | the same four, in the namespace `<SERVICE_NAME>-qa` |
-| production | `<SERVICE_NAME>.<prod-domain>` | the same four, in the namespace `<SERVICE_NAME>-production` |
+| dev | `<SERVICE_NAME>-dev.<lab-domain>` | `^/api(/\|$)` to the backend; empty to the frontend |
+| qa | `<SERVICE_NAME>-qa.<lab-domain>` | the same two, in the namespace `<SERVICE_NAME>-qa` |
+| production | `<SERVICE_NAME>.<prod-domain>` | the same two, in the namespace `<SERVICE_NAME>-production` |
 
 The Service URL of each is `http://<release>-backend.<namespace>.svc.cluster.local:<port>` or `http://<release>-frontend.<namespace>.svc.cluster.local:<port>`; with the WAF on (`waf.enabled`), the backend routes point at the WAF Service instead, and NOTES prints that.
 
@@ -753,7 +756,7 @@ Cloudflare creates the host's proxied DNS record with the first route. The path 
 
 **Order matters across hosts too.** The dashboard appends every new route at the end of the list. The previews' wildcard route of 9.2 (`*.<lab-domain>`) matches every host of the lab domain, so any host you add after it, with its routes, lands behind it and is swallowed: its traffic goes to the previews' Gateway. After adding each host, open the **Routes** list and check that the wildcard is still last. If it is not, delete the wildcard route and add it again (the dashboard has no reordering you can rely on), then re-check. The same holds for the catch-all of each host against that host's own routes.
 
-**Check** (the host is behind Access, so use a browser logged in as yourself): `https://<host>/api/v1/healthz` shows the backend's liveness answer, `https://<host>/` shows the app, and `https://<host>/apix` shows the frontend's not-found page, not the backend's: the anchoring works. From a shell, an anonymous request still ends at the login:
+**Check** (the host is behind Access, so use a browser logged in as yourself): `https://<host>/api/v1/healthz` shows the backend's liveness answer, `https://<host>/` shows the app, `https://<host>/api/docs` shows the API docs outside production (production keeps them off), and `https://<host>/docs` shows the web app's not-found page, not the backend's API docs. `https://<host>/apix` shows the frontend's not-found page, not the backend's: the anchoring works. From a shell, an anonymous request still ends at the login:
 
 ```bash
 printf 'Host: '
@@ -763,7 +766,20 @@ curl -sS -o /dev/null -w '%{http_code} %{redirect_url}\n' "https://${EDGE_HOST}/
 
 It prints `302` and a `cloudflareaccess.com` URL.
 
-### 9.5 The first deploys, and launch
+### 9.5 Optional: the `api` host
+
+> **Optional.** Only if non-browser clients (a CLI, a mobile app, a partner integration) call the API and need their own rules.
+
+The web app keeps calling `/api` on its own origin either way. The `api` host is a second name for the backend alone.
+
+1. **Set `EDGE_API_HOST` per environment** (`ENV_<env>_EDGE_API_HOST` in the settings script's vars-file, or `gh variable set EDGE_API_HOST --env <env>`). Empty (the default) means no `api` host. `true` composes `<SERVICE_NAME>-api[-<env>].<EDGE_DOMAIN>`, which suits a shared domain such as the lab domain. One DNS label, such as `api`, composes `<label>.<EDGE_DOMAIN>`, which suits a project's own domain (`api.<prod-domain>`). A label is refused on previews, where every preview would share the host, so never set a label at the repository level (every preview reads it); `true` gives a preview `<SERVICE_NAME>-api-pr-<N>.<PREVIEW_DOMAIN>`. Any other value fails the deploy, and it needs `EDGE_DOMAIN` ([`edge-api-host-lib.sh`](../scripts/ci/edge-api-host-lib.sh)). When the live-drift check is on, set the same value on `drift-<env>` too (`scripts/github-settings.sh` does not manage those environments; [GKE 12.6](./gke-cluster-setup.md#126-optional-the-live-drift-identity) copies it), or the drift render has no `api` host and reports it every week.
+2. **The route.** After the next deploy, NOTES lists the host. It has one route, `^/api(/|$)`, to the backend (to the WAF when `waf.enabled`), and **no catch-all**: any other path on that host gets a 404 at the edge. Add it as in 9.4, with the `api` host's name. Clients call `https://<api host>/api/v1/...`.
+3. **Access.** For machine clients, give the host an Access application with a **Service Auth** policy and a service token, as for the previews (9.2). With `AUTH_MODE=cloudflare-access` the backend accepts one `CF_ACCESS_AUD`, so a separate Access application on the api host (it has its own audience) gets a 401 on every request: put the api host in the root host's Access application so the audience matches, or use another auth mode. To leave it public, rely on the 6.5 rate limit.
+4. **CORS.** Set `CORS_ORIGINS` ([Environment variables](./environment-variables.md)) only when browser apps on other origins call the host.
+
+**Check:** `curl -sS -o /dev/null -w '%{http_code}\n' "https://<api host>/api/v1/healthz"` prints `200` on a public host, or `302` behind Access. On a public host the same host's `/` prints `404`; behind Access it is a `302` to the login instead.
+
+### 9.6 The first deploys, and launch
 
 > **Do now.** After the pipeline's first deploy.
 
@@ -830,7 +846,7 @@ If the deploy fails with `403` or `Authentication error`, the token lacks a perm
 
 HSTS tells browsers never to use plain HTTP for your domain. It's powerful, and hard to undo once browsers have cached it, so raise it in stages. A `.dev` or `.app` domain is already on the browsers' preload list: the staging below protects you from nothing there, and you can set the final value at once.
 
-In the chart's tunnel mode the backend's own HSTS is off by default, so this setting is the only source of it ([Security, HSTS](./security.md#hsts)). Turn stage 1 on at launch (9.5), for the production zone. The lab zone may stay without it.
+In the chart's tunnel mode the backend's own HSTS is off by default, so this setting is the only source of it ([Security, HSTS](./security.md#hsts)). Turn stage 1 on at launch (9.6), for the production zone. The lab zone may stay without it.
 
 1. Wait until every hostname you use serves valid HTTPS. With Cloudflare in front of everything, they all will.
 2. Under **SSL/TLS → Edge Certificates → HSTS**, enable it with **Max-Age 1 day**. Leave **include subdomains** and **preload** off. Run the check below.
@@ -913,7 +929,7 @@ Store the two keys as `production` environment secrets in whichever repository r
 | 10 | Notifications for tunnel health and token expiry | 8.7 | both listed |
 | 11 | `EDGE_DOMAIN` set in each environment | 9.3 | the three variables |
 | 12 | Routes added, anchored, catch-all last | 9.4 | `/apix` shows the frontend |
-| 13 | Production behind Access until launch | 9.1 and 9.5 | 302 |
+| 13 | Production behind Access until launch | 9.1 and 9.6 | 302 |
 | 14 | Token can really deploy | 10 | `<p>ok</p>`, then deleted |
 | 15 | HSTS at stage 1, at launch | 11 | `max-age=86400` |
 | 16 | R2 is private and works, if you set it up | 12 | upload works; r2.dev off and no custom domain |

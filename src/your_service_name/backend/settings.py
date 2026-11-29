@@ -315,7 +315,7 @@ class Settings(BaseSettings):
     )
     API_DOCS_URL: str | None = Field(
         default=None,
-        description="Path of the Swagger UI. Unset means `/docs` (off in production); "
+        description="Path of the Swagger UI. Unset means `/api/docs` (off in production); "
         "an empty value turns it off.",
         json_schema_extra={
             "production": "Off unless ALLOW_PRODUCTION_DOCS=true; setting it to a path "
@@ -324,8 +324,8 @@ class Settings(BaseSettings):
     )
     OPENAPI_URL: str | None = Field(
         default=None,
-        description="Path of the OpenAPI JSON. Unset means `/openapi.json` (off in production); "
-        "an empty value turns it off.",
+        description="Path of the OpenAPI JSON. Unset means `/api/openapi.json` (off in "
+        "production); an empty value turns it off.",
         json_schema_extra={
             "production": "Off unless ALLOW_PRODUCTION_DOCS=true; setting it to a path "
             "without that flag is refused."
@@ -700,13 +700,13 @@ class Settings(BaseSettings):
     @property
     def docs_url(self) -> str | None:
         """Swagger UI path, or ``None`` when it is off (the default in production)."""
-        default = "/docs" if self._docs_on_by_default else ""
+        default = "/api/docs" if self._docs_on_by_default else ""
         return (self.API_DOCS_URL if self.API_DOCS_URL is not None else default) or None
 
     @property
     def openapi_url(self) -> str | None:
         """OpenAPI JSON path, or ``None`` when it is off (the default in production)."""
-        default = "/openapi.json" if self._docs_on_by_default else ""
+        default = "/api/openapi.json" if self._docs_on_by_default else ""
         return (self.OPENAPI_URL if self.OPENAPI_URL is not None else default) or None
 
     @property

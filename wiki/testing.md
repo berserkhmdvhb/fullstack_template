@@ -326,7 +326,7 @@ unless `E2E_SERVER_PORT` says otherwise) and the spec answers the API itself.
 
 **Accessibility.** `e2e/a11y.spec.ts` scans the home page (backend up and down), the items page (list, load failure,
 form errors, delete dialog) and the 404 page, in light and dark mode at 1280 and 390 px, for the WCAG 2.0/2.1 A and AA
-and 2.2 AA rules. A single violation fails the job. No rule is disabled; `/docs` is the backend's Swagger UI, a
+and 2.2 AA rules. A single violation fails the job. No rule is disabled; `/api/docs` is the backend's Swagger UI, a
 third-party page, so it is not scanned. Fix a violation in the component, not in the test.
 
 axe files text it cannot decide (for example white text on a transparent button) under `incomplete`, not
@@ -336,7 +336,7 @@ backstop (CSS opacity included; `e2e/contrast.spec.ts` checks the backstop itsel
 allowlists nothing.
 
 Two more specs guard what axe cannot see. `e2e/console.spec.ts` fails on any console error, page error, failed
-response or `/docs` prefetch, in both themes (a React hydration mismatch is a console error), and checks that the theme
+response or `/api/docs` prefetch, in both themes (a React hydration mismatch is a console error), and checks that the theme
 choice survives a reload. `e2e/layout.spec.ts` checks the header at 390 and 1280 px: no overflow, the name on one line,
 every link fully visible, and the items list at 390 to 1280 px: no sideways scroll, Edit and Delete inside the viewport.
 

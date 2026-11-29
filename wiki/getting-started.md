@@ -349,7 +349,7 @@ Run each service in its own terminal. Two terminals minimum (backend + frontend)
 ```bash
 ./run_backend.sh   # runs the migrations, then serves with auto-reload
 # Backend API at http://127.0.0.1:8000
-# API docs at http://127.0.0.1:8000/docs
+# API docs at http://127.0.0.1:8000/api/docs
 ```
 
 ### Terminal 2 — Frontend
@@ -392,7 +392,7 @@ docker compose down
 
 - **Backend API**: `http://localhost:8000`
 - **Frontend**: `http://localhost:3000`
-- **API Docs**: `http://localhost:8000/docs`
+- **API Docs**: `http://localhost:8000/api/docs`
 
 ---
 
@@ -602,9 +602,9 @@ curl -fsS https://your-service-name.your-domain.example/api/v1/healthz
 
 ### API Docs
 
-Open in browser: `http://127.0.0.1:${BACKEND_PORT}/docs`
+Open in browser: `http://127.0.0.1:${BACKEND_PORT}/api/docs`
 
-Or via Ingress: `https://your-service-name.your-domain.example/docs`
+Or via Ingress: `https://your-service-name.your-domain.example/api/docs`
 
 ### Items CRUD
 

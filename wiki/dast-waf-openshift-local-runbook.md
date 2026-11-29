@@ -70,7 +70,7 @@ Get a reachable URL:
 
 Smoke-check the target first:
 ```bash
-curl -fsS "$DAST_TARGET_URL/api/v1/health"    # or /openapi.json — must return 200
+curl -fsS "$DAST_TARGET_URL/api/v1/health"    # or /api/openapi.json — must return 200
 ```
 
 ---
@@ -91,7 +91,7 @@ bash infra/security/local/scan-dast.sh "$SEC_OUTPUT_DIR" "$(pwd)"
 below means running ZAP yourself (its `zap-full-scan.py` or `zap-api-scan.py`, from the same pinned image):
 - **Active scan:** `zap-full-scan.py` (slower, deeper).
 - **OpenAPI-driven (critical for a FastAPI JSON API):** point ZAP at
-  `/openapi.json` / import the OpenAPI definition so it exercises real endpoints
+  `/api/openapi.json` / import the OpenAPI definition so it exercises real endpoints
   instead of crawling HTML.
 - **Authenticated:** supply a ZAP context (login + session) so behind-login
   endpoints are covered.
@@ -106,7 +106,7 @@ findings, still advisory unless you flip the release path to blocking.
 
 The WAF is an in-cluster **Coraza** proxy (Go, CNCF) running as an Envoy wasm
 plugin with the **OWASP Core Rule Set** (`templates/waf-proxy.yaml`). It fronts the
-**API surface** (`/api`, `/docs`, `/openapi.json`); the frontend bypasses it.
+**API surface** (`/api`); the frontend bypasses it.
 It is **off by default** — enable it and confirm it protects without breaking legit
 traffic:
 
@@ -177,7 +177,7 @@ openshift-local stop        # or: minikube delete / kind delete cluster
 | Symptom | Likely cause / fix |
 |---|---|
 | `dast` job never runs (CI) | it runs only after a successful Release push run of this repository, or by hand: see the header of [`dast.yml`](../.github/workflows/dast.yml) |
-| ZAP finds almost nothing | It crawled HTML, not the API → feed `/openapi.json`; enable active scan |
+| ZAP finds almost nothing | It crawled HTML, not the API → feed `/api/openapi.json`; enable active scan |
 | Behind-login surface untested | add a ZAP auth context (login + session) |
 | WAF malicious request returns 200 | WAF pod not READY, or traffic bypasses it (check ingress/route path routing) |
 | Pods `CrashLoopBackOff` on OpenShift only | SCC rejects the securityContext → bind a SCC / adjust `runAsNonRoot` (vanilla K8s won't show this) |

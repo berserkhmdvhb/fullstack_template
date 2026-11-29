@@ -57,7 +57,7 @@
 #
 # Envoy listens on .Values.waf.service.port, runs the Coraza filter (its recommended configuration,
 # enforcing, request bodies inspected up to config.MAX_REQUEST_BODY_BYTES, then OWASP CRS)
-# and reverse-proxies /api, /docs and /openapi.json to the upstream: the backend Service, or
+# and reverse-proxies /api to the upstream: the backend Service, or
 # waf.upstream (an auth proxy). The Ingress routes those API paths at THIS Service when waf.enabled
 # (see templates/ingress.yaml); the UI / static tiers bypass it.
 #
@@ -234,7 +234,7 @@ spec:
                                     retry_policy: { retry_on: reset-before-request, num_retries: 2 }
                                     routes:
                                       {{- range $safe := list true false }}
-                                      {{- range $prefix := list "/api" "/docs" "/openapi.json" }}
+                                      {{- range $prefix := list "/api" }}
                                       - match:
                                           prefix: {{ $prefix }}
                                           {{- if $safe }}

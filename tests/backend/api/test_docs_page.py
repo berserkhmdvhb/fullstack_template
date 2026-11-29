@@ -24,7 +24,7 @@ async def _get(path: str, **settings: object) -> httpx.Response:
 
 @pytest.mark.asyncio
 async def test_the_page_has_no_inline_script() -> None:
-    res = await _get("/docs")
+    res = await _get("/api/docs")
     assert res.status_code == HTTPStatus.OK
     assert "text/html" in res.headers["content-type"]
     bodies = re.findall(r"<script\b[^>]*>(.*?)</script>", res.text, re.DOTALL | re.IGNORECASE)
@@ -36,7 +36,7 @@ async def test_the_page_has_no_inline_script() -> None:
 
 @pytest.mark.asyncio
 async def test_every_external_script_and_stylesheet_is_pinned_with_sri() -> None:
-    res = await _get("/docs")
+    res = await _get("/api/docs")
     tags = [t for t in SCRIPT_OR_LINK.findall(res.text) if "cdn.jsdelivr.net" in t]
     assert len(tags) == len(("stylesheet", "bundle"))
     for tag in tags:
@@ -53,13 +53,13 @@ def test_the_version_is_an_exact_release() -> None:
 
 @pytest.mark.asyncio
 async def test_the_init_script_points_at_the_openapi_document() -> None:
-    res = await _get("/docs/init.js")
+    res = await _get("/api/docs/init.js")
     assert res.status_code == HTTPStatus.OK
     assert res.headers["content-type"].startswith("text/javascript")
-    assert 'url: "/openapi.json"' in res.text
+    assert 'url: "/api/openapi.json"' in res.text
     assert 'dom_id: "#swagger-ui"' in res.text
-    page = await _get("/docs")
-    assert 'src="/docs/init.js"' in page.text
+    page = await _get("/api/docs")
+    assert 'src="/api/docs/init.js"' in page.text
 
 
 @pytest.mark.asyncio
@@ -68,23 +68,29 @@ async def test_a_custom_docs_path_moves_both_routes() -> None:
     assert page.status_code == HTTPStatus.OK
     assert 'src="/api-docs/init.js"' in page.text
     assert (await _get("/api-docs/init.js", API_DOCS_URL="/api-docs")).status_code == HTTPStatus.OK
-    assert (await _get("/docs", API_DOCS_URL="/api-docs")).status_code == HTTPStatus.NOT_FOUND
+    assert (await _get("/api/docs", API_DOCS_URL="/api-docs")).status_code == HTTPStatus.NOT_FOUND
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("path", ["/docs", "/docs/init.js", "/docs/oauth2-redirect"])
+@pytest.mark.parametrize("path", ["/api/docs", "/api/docs/init.js", "/api/docs/oauth2-redirect"])
 async def test_the_routes_are_absent_when_docs_are_off(path: str) -> None:
     assert (await _get(path, API_DOCS_URL="")).status_code == HTTPStatus.NOT_FOUND
 
 
 @pytest.mark.asyncio
-async def test_the_pages_are_not_in_the_openapi_document() -> None:
-    paths = (await _get("/openapi.json")).json()["paths"]
-    assert not [p for p in paths if p.startswith("/docs")]
+@pytest.mark.parametrize("path", ["/docs", "/openapi.json"])
+async def test_the_old_root_paths_are_not_served_by_default(path: str) -> None:
+    assert (await _get(path)).status_code == HTTPStatus.NOT_FOUND
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("path", ["/docs", "/docs/init.js"])
+async def test_the_pages_are_not_in_the_openapi_document() -> None:
+    paths = (await _get("/api/openapi.json")).json()["paths"]
+    assert not [p for p in paths if p.startswith("/api/docs")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/api/docs", "/api/docs/init.js"])
 async def test_the_docs_send_their_own_strict_csp_once(path: str) -> None:
     res = await _get(path)
     assert res.headers.get_list("content-security-policy") == [docs_page.CSP]
@@ -99,7 +105,7 @@ async def test_the_docs_send_their_own_strict_csp_once(path: str) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("path", ["/docs", "/docs/init.js"])
+@pytest.mark.parametrize("path", ["/api/docs", "/api/docs/init.js"])
 async def test_the_docs_csp_reports_violations_when_reporting_is_on(path: str) -> None:
     res = await _get(path, CSP_REPORT_ENABLED=True)
     assert res.headers.get_list("content-security-policy") == [
@@ -109,7 +115,7 @@ async def test_the_docs_csp_reports_violations_when_reporting_is_on(path: str) -
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("path", ["/docs", "/docs/init.js"])
+@pytest.mark.parametrize("path", ["/api/docs", "/api/docs/init.js"])
 async def test_the_docs_csp_has_no_reporting_when_it_is_off(path: str) -> None:
     res = await _get(path)
     assert "report-" not in res.headers["content-security-policy"]

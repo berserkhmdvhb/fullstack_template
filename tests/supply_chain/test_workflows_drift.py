@@ -223,3 +223,9 @@ def test_every_action_is_pinned_and_no_checkout_keeps_credentials() -> None:
     for step in steps_of(_wf()):
         if "checkout" in str(step.get("uses")):
             assert step["with"]["persist-credentials"] is False
+
+
+def test_the_render_step_passes_the_edge_domain_and_the_api_host() -> None:
+    env = _step("drift", "Render the deployed commit")["env"]
+    assert env["EDGE_DOMAIN"] == "${{ vars.EDGE_DOMAIN }}"
+    assert env["EDGE_API_HOST"] == "${{ vars.EDGE_API_HOST }}"

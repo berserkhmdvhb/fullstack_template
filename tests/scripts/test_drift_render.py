@@ -22,6 +22,7 @@ DIGEST = "sha256:" + "b" * 64
 COPY = (
     "scripts/ci/deploy-env.sh",
     "scripts/ci/migration-job-lib.sh",
+    "scripts/ci/edge-api-host-lib.sh",
     ".github/workflows/deploy.yml",
     ".github/scripts/container_matrix.py",
     ".github/container-images.yml",
@@ -114,6 +115,29 @@ def test_the_render_is_the_deployed_commits_release_with_the_deployed_digests(
     values = json.loads((tmp_path / "drift-dev" / "image-values.json").read_text())
     version = (ROOT / "VERSION").read_text().strip() if (ROOT / "VERSION").exists() else "0.0.0"
     assert values["images"]["backend"]["tag"] == f"{version}-main-{sha[:7]}"
+
+
+def test_the_api_host_is_composed_by_the_deployed_commits_deploy_path(tmp_path: Path) -> None:
+    repo, sha = _deployed(tmp_path)
+    done = _run(tmp_path, repo, sha, EDGE_DOMAIN="lab.example.org", EDGE_API_HOST="true")
+    assert done.returncode == 0, done.stdout + done.stderr
+    hosts = json.loads((tmp_path / "drift-dev" / "edge-hosts.json").read_text())
+    assert hosts == {
+        "edge": {"hosts": {"root": "svc-dev.lab.example.org", "api": "svc-api-dev.lab.example.org"}}
+    }
+    docs = [d for d in yaml.safe_load_all((tmp_path / "render.yaml").read_text()) if d]
+    carriers = [d for d in docs if d["kind"] == "ConfigMap" and "ALLOWED_HOSTS" in d["data"]]
+    assert len(carriers) == 1
+    allowed_hosts = {h.strip() for h in carriers[0]["data"]["ALLOWED_HOSTS"].split(",")}
+    assert {hosts["edge"]["hosts"]["root"], hosts["edge"]["hosts"]["api"]} <= allowed_hosts
+
+
+def test_a_bad_api_host_fails_the_drift_render(tmp_path: Path) -> None:
+    repo, sha = _deployed(tmp_path)
+    done = _run(tmp_path, repo, sha, EDGE_DOMAIN="lab.example.org", EDGE_API_HOST="api.v2")
+    assert done.returncode == 1
+    assert "EDGE_API_HOST='api.v2' is not accepted" in done.stderr
+    assert not (tmp_path / "render.yaml").exists()
 
 
 def test_a_deployed_commit_without_the_render_mode_is_not_run(tmp_path: Path) -> None:

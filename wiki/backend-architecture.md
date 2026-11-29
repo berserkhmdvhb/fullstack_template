@@ -442,7 +442,7 @@ sequenceDiagram
 
 ## Interactive docs (Swagger UI)
 
-`GET <API_DOCS_URL>` (default `/docs`; off in production unless `ALLOW_PRODUCTION_DOCS=true`) is the
+`GET <API_DOCS_URL>` (default `/api/docs`; off in production unless `ALLOW_PRODUCTION_DOCS=true`) is the
 backend's own page, not FastAPI's built-in one: the built-in page inlines its init script, which a
 strict `script-src` blocks. The page (`api/docs_page.py`, routes in `api/routers/docs.py`) loads
 Swagger UI's CSS and bundle from jsDelivr at one exact `swagger-ui-dist` version, each with an
@@ -451,5 +451,5 @@ Swagger UI's CSS and bundle from jsDelivr at one exact `swagger-ui-dist` version
 
 **Updating Swagger UI.** Run `scripts/swagger-ui-sri.sh <new version>` and paste the version and the two
 hashes into `api/docs_page.py`. A version bump without new hashes makes the browser refuse the files, and
-the `/docs` Playwright test (`frontend/e2e/csp.spec.ts`) fails. There is deliberately no Renovate rule
+the `/api/docs` Playwright test (`frontend/e2e/csp.spec.ts`) fails. There is deliberately no Renovate rule
 for it.

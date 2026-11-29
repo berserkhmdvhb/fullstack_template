@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted.
+Accepted. Amended on 2026-11-29 (the API docs under /api, the api host, the hostname plan).
 
 ## Date
 
@@ -54,7 +54,25 @@ The template has no release yet, so this is not a migration: adopters configure 
 - **C, rename the keys (`edge.host`, `edge.apiHost`):** rejected; churn in every values file and test for no
   behaviour.
 
+## Amended 2026-11-29
+
+- **The backend owns only `/api`.** The API docs moved to `/api/docs` and the schema to `/api/openapi.json`, so the
+  tunnel needs two routes, `/api` to the backend and `/` to the frontend, instead of four, and the frontend owns `/docs`
+  and every other path.
+- **The `api` host is composed.** `EDGE_API_HOST`, set per environment, is empty (no `api` host), `true`
+  (`<service>-api[-<env>].<EDGE_DOMAIN>`, `<service>-api-pr-<N>.<preview-zone>` on a preview, for a shared domain) or one
+  DNS label (`<label>.<EDGE_DOMAIN>`, for a project's own domain; refused on previews, where every preview would share
+  it). The scheme above stands: it is still one label under the zone.
+- **The `api` host serves `/api` only, with no catch-all.** The backend also serves `/healthz` outside `/api`, so a
+  catch-all to the backend would expose it on every host. Clients call `https://<api host>/api/v1/...`; any other path
+  there gets a 404 at the edge.
+- **The hostname plan has rows outside the cluster:** `docs.<domain>` (the docs site, a GitHub Pages custom domain),
+  `status.<domain>` (an external status provider, so it stays up when the cluster does not), and `www` and the apex
+  (reserved for a public site).
+- **Pages are paths, not hosts.** `/about` is a path on the app's host, never a host of its own.
+
 ## Links
 
 - [Infrastructure: edge hostnames](../infrastructure.md#edge-hostnames)
 - [Cloudflare setup: the hostname plan](../cloudflare-setup.md#22-the-hostname-plan)
+- [Cloudflare setup: the `api` host](../cloudflare-setup.md#95-optional-the-api-host)

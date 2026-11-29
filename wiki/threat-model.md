@@ -97,8 +97,8 @@ flowchart LR
     User -- "HTTPS" --> CF
     CF -- "Tunnel or public LB" --> GW
     GW -- "edge.routes" --> FE
-    GW -- "/api, /docs (WAF off, the default)" --> BE
-    GW -. "/api, /docs (WAF on)" .-> WAF
+    GW -- "/api (WAF off, the default)" --> BE
+    GW -. "/api (WAF on)" .-> WAF
     FE -- "API proxy, BACKEND_URL (WAF off)" --> BE
     FE -. "API proxy, BACKEND_URL (WAF on)" .-> WAF
     WAF -. "WAF on" .-> BE

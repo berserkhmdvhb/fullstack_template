@@ -8,7 +8,7 @@ version, each pinned by a Subresource Integrity hash, and its init script from t
 
 Updating Swagger UI: run ``scripts/swagger-ui-sri.sh <version>`` and paste the version and the two
 hashes below (``wiki/backend-architecture.md``). A version bump without new hashes makes the browser
-refuse the files, and the ``/docs`` Playwright test fails.
+refuse the files, and the ``/api/docs`` Playwright test fails.
 """
 
 from __future__ import annotations
@@ -30,9 +30,9 @@ SWAGGER_UI_CSS_URL: Final[str] = f"{_CDN}/swagger-ui.css"
 SWAGGER_UI_JS_URL: Final[str] = f"{_CDN}/swagger-ui-bundle.js"
 
 # The docs page's own Content-Security-Policy, sent with the page and its init script. Whoever
-# serves the backend's /docs (the frontend proxy, the gateway, an ingress straight to the backend)
-# passes it through, so this is the one source. No ``unsafe-`` source; jsDelivr only for the two
-# pinned assets.
+# serves the backend's /api/docs (the frontend proxy, the gateway, an ingress straight to the
+# backend) passes it through, so this is the one source. No ``unsafe-`` source; jsDelivr only for
+# the two pinned assets.
 CSP: Final[str] = (
     "default-src 'self'; "
     "img-src 'self' blob: data:; "

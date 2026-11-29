@@ -46,11 +46,11 @@ for (const path of ['/', '/items', '/no-such-page']) {
   });
 }
 
-// The backend's Swagger UI page: its pinned jsDelivr assets (SRI) and its own /docs/init.js must
+// The backend's Swagger UI page: its pinned jsDelivr assets (SRI) and its own /api/docs/init.js must
 // load and draw the operations under the page's policy, which has no 'unsafe-inline' for scripts.
-test('/docs renders Swagger UI with no CSP violation', async ({ page }) => {
+test('/api/docs renders Swagger UI with no CSP violation', async ({ page }) => {
   const consoleLines = await watch(page);
-  await page.goto('/docs');
+  await page.goto('/api/docs');
   await expect(page.locator('.swagger-ui .opblock').first()).toBeVisible();
   await expectNoViolation(page, consoleLines);
   // A failed SRI check or a blocked asset shows up as a console error, not always a CSP one.

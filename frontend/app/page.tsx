@@ -14,7 +14,7 @@ import Link from 'next/link';
 import React, { type JSX } from 'react';
 
 import { useHealth } from '@/lib/hooks/useHealth';
-import { API_PATH } from '@/static-paths';
+import { API_PATH, DOCS_PATH } from '@/static-paths';
 
 /**
  * Dashboard page component.
@@ -94,7 +94,7 @@ export default function Home(): JSX.Element {
           </Link>
           {/* The backend's page: prefetching it would make the frontend proxy call the backend. */}
           <Link
-            href="/docs"
+            href={DOCS_PATH}
             prefetch={false}
             className="group flex items-center gap-3 rounded-lg border border-borderWeak bg-surface p-4 text-sm text-textPrimary hover:bg-surfaceWeak hover:border-borderStrong hover:shadow-xs transition-all"
           >

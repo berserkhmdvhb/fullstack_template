@@ -162,7 +162,7 @@ def test_an_api_response_through_the_frontend() -> None:
     )
 
 
-@pytest.mark.parametrize("path", ["/docs", "/docs/init.js"])
+@pytest.mark.parametrize("path", ["/api/docs", "/api/docs/init.js"])
 def test_the_docs_through_the_frontend_carry_the_backends_one_csp(path: str) -> None:
     with _frontend() as client:
         res = client.get(path)

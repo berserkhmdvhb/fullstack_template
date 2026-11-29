@@ -8,7 +8,7 @@
 # command and stops the forwards on every exit path (EXIT trap; INT and TERM stop the command too).
 #
 # Public on kind is the frontend Service. kind has no Gateway controller; the frontend is the edge the
-# chart renders there: it serves the pages and proxies /api, /docs and /openapi.json to BACKEND_URL,
+# chart renders there: it serves the pages and forwards /api/v1, /api/docs and /api/openapi.json to BACKEND_URL,
 # the WAF when it is on (kind-deploy.sh leaves it on). So the public forward goes frontend, WAF, backend.
 #
 # Exports: API_VERSION (the release's ConfigMap), BACKEND_HOST/BACKEND_PORT (the backend forward),

@@ -140,10 +140,10 @@ address from the Pages API and builds for it ([`docs-site/README.md`](../docs-si
 
 ### 5.1 Verify the domain with GitHub
 
-Verification stops anyone else from pointing a Pages site at your domain. Under your **profile's Settings → Pages**
-(or the organisation's **Settings → Pages**), **Add a domain**, enter `<domain>`, and add the TXT record GitHub shows
-(`_github-pages-challenge-<owner>.<domain>`) in Cloudflare under **DNS → Records**. Then click **Verify**
-([Verifying your custom domain](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site/verifying-your-custom-domain-for-github-pages)).
+Verification stops other GitHub users from taking over your domain. Create it at your **profile's Settings → Pages**
+(or the organisation's), never in the repository's settings: **Add a domain**, enter `<domain>`, and add the TXT record
+GitHub shows, `_github-pages-challenge-<owner>.<domain>`, in Cloudflare under **DNS → Records**. Then **Verify**.
+**Keep the TXT record afterwards** ([Verifying your custom domain](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site/verifying-your-custom-domain-for-github-pages)).
 
 **Check:** the domain shows as verified on that page.
 
@@ -155,9 +155,13 @@ In Cloudflare, **DNS → Records → Add record**:
 |---|---|---|---|
 | CNAME | `docs` | `<owner>.github.io` | **DNS only** (grey cloud) |
 
-DNS only first: GitHub checks that the name resolves to it before it issues the site's certificate, and Cloudflare's
-proxy would answer in its place ([Proxy status](https://developers.cloudflare.com/dns/proxy-status/)). A subdomain
-needs only this record; an apex domain needs the records in GitHub's guide below.
+Point it at `<owner>.github.io` (your user or organisation), never at the repository's own `*.github.io` name
+([Managing a custom domain](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site/managing-a-custom-domain-for-your-github-pages-site)).
+**DNS only,** because GitHub's DNS check then sees the `CNAME` it documents and can issue and renew its own Let's Encrypt
+certificate ([Securing your site with HTTPS](https://docs.github.com/en/pages/getting-started-with-github-pages/securing-your-github-pages-site-with-https)).
+GitHub's pages do not cover proxied records, so this guide does not recommend one. DNS changes can take up to 24 hours.
+If the zone has CAA records, at least one must allow `letsencrypt.org`
+([Troubleshooting custom domains](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site/troubleshooting-custom-domains-and-github-pages)).
 
 **Check:**
 
@@ -168,14 +172,15 @@ dig +short CNAME docs.<domain>
 
 ### 5.3 The Pages custom domain and Enforce HTTPS
 
-1. **Settings → Pages → Custom domain**: enter `docs.<domain>` and **Save**. GitHub runs a DNS check.
-2. Wait until the certificate is issued; the page then offers **Enforce HTTPS**. Tick it
-   ([Securing your site with HTTPS](https://docs.github.com/en/pages/getting-started-with-github-pages/securing-your-github-pages-site-with-https)).
-3. Deploy again (`gh workflow run docs-site.yml --ref main`): the site that is live was built for the old address,
+1. **Settings → Pages → Custom domain** of the repository: enter `docs.<domain>` and **Save**. GitHub runs a DNS check.
+   Do this right after 5.2.
+2. Wait for the check and the certificate. The site can take up to an hour to answer over HTTPS, and **Enforce HTTPS**
+   can take up to 24 hours to become available; a check mark beside the domain shows the certificate is done.
+3. Tick **Enforce HTTPS**.
+4. Deploy again (`gh workflow run docs-site.yml --ref main`): the site that is live was built for the old address,
    and only a new build takes the new one.
 
-A Pages site built by GitHub Actions needs no `CNAME` file in the artifact; the setting is the source
-([Managing a custom domain](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site/managing-a-custom-domain-for-your-github-pages-site)).
+A Pages site built by GitHub Actions needs no `CNAME` file in the artifact; the setting is the source.
 
 **Check:**
 
@@ -187,7 +192,25 @@ curl -s -o /dev/null -w '%{http_code}\n' https://docs.<domain>/
 # → 200
 ```
 
-To remove the domain, clear it under **Settings → Pages** and deploy again; then delete the DNS record.
+### 5.4 What can go wrong, and `SITE_URL`
+
+- **Takeover.** A DNS record for `docs.<domain>` without the custom domain set on GitHub lets someone else host a site
+  on it. Never create the record first and leave it; and if the site is disabled while the domain is still set, update
+  or remove the record at once ([Managing a custom domain](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site/managing-a-custom-domain-for-your-github-pages-site)).
+- **Apex or subdomain, never both.** A Pages site must not use both `<domain>` and `docs.<domain>`
+  ([Troubleshooting custom domains](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site/troubleshooting-custom-domains-and-github-pages)).
+  The apex is reserved for a public site ([Cloudflare setup, the hostname plan](./cloudflare-setup.md#22-the-hostname-plan)).
+- **No wildcard to GitHub.** GitHub strongly recommends against wildcard records such as `*.<domain>`. This guide's only
+  wildcard is the previews' `*` record on the lab domain, which points at the tunnel
+  ([Cloudflare setup, 9.2](./cloudflare-setup.md#92-optional-the-previews-hostnames-access-application-and-service-token)),
+  not at GitHub. If `docs` ever sits on that zone, its explicit record takes precedence over the wildcard.
+- **`SITE_URL`.** The docs site's `site` and `base` follow `SITE_URL`. The deploy workflow sets it from the Pages API's
+  address, so once 5.3 is done and the deploy has run again, it is `https://docs.<domain>` without any edit. Set it
+  by hand to `https://docs.<domain>` only for a local build, or when another host serves the output
+  ([`docs-site/README.md`](../docs-site/README.md#hosting)).
+
+To remove the domain, clear it under **Settings → Pages** and deploy again; then delete the DNS record. The TXT record
+may stay.
 
 ## 6. A site that already builds from a branch
 

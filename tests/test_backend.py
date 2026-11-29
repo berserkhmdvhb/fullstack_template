@@ -88,17 +88,17 @@ def test_api_router_is_included(api_base: str) -> None:
 
 
 def test_docs_serves_the_swagger_ui() -> None:
-    # /docs must actually SERVE the interactive Swagger UI docs as HTML — not 404,
+    # /api/docs must actually SERVE the interactive Swagger UI docs as HTML — not 404,
     # not a bare redirect. Assert the resolved 200, the HTML content type, and the
     # framework marker in the body so a misconfigured or disabled docs route fails
     # rather than passing on a redirect.
     #
     # FastAPI serves it from the jsDelivr CDN (bundle + inline init script), so the
     # page is not CSP-clean by itself: the frontend admits that CDN origin and
-    # inline script ONLY on /docs via a scoped CSP relaxation (see proxy.ts).
+    # inline script ONLY on /api/docs via a scoped CSP relaxation (see proxy.ts).
     app = create_app()
     with TestClient(app) as client:
-        docs = client.get("/docs")
+        docs = client.get("/api/docs")
         assert docs.status_code == status.HTTP_200_OK
         assert docs.headers["content-type"].startswith("text/html")
         assert "swagger-ui" in docs.text.lower()

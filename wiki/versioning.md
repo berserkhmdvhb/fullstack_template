@@ -98,7 +98,7 @@ version to the routers it mounts; it is the one list of versions.
 
 - **Route prefix**: `/api/v1/health`, `/api/v1/items`
 - **Health endpoint**: `/api/v1/health`
-- **OpenAPI docs**: `/docs` and `/openapi.json`, outside the version prefix (off by default in production)
+- **OpenAPI docs**: `/api/docs` and `/api/openapi.json`, outside the version prefix (off by default in production)
 - **Frontend API calls**: All typed endpoints use the configured version
 
 ### Version Validation

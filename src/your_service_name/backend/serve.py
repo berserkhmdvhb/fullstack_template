@@ -141,7 +141,7 @@ def _banner(options: Mapping[str, Any], api_version: str) -> str:
             f"   graceful : {options['timeout_graceful_shutdown']}s",
             f"   keepalive: {options['timeout_keep_alive']}s",
             f"   api      : {base}/api/{api_version}",
-            f"   docs     : {base}/docs",
+            f"   docs     : {base}/api/docs",
             f"   health   : {base}/api/{api_version}/health",
             "",
         ]

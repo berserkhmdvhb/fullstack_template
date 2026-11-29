@@ -5,8 +5,8 @@ import { BACKEND_PATHS, CSP_REPORT_PATH, DOCS_PATH } from './static-paths';
 
 // Runtime backend proxy.
 //
-// The browser calls same-origin `/api/v1/...`, `/docs` and `/openapi.json`;
-// this proxy rewrites them to the backend at `BACKEND_URL`. `/docs` is the
+// The browser calls same-origin `/api/v1/...`, `/api/docs` and `/api/openapi.json`;
+// this proxy rewrites them to the backend at `BACKEND_URL`. `/api/docs` is the
 // backend's own Swagger UI page (its pinned bundle loads from the jsDelivr CDN).
 //
 // WHY A PROXY AND NOT `rewrites()` IN next.config.ts
@@ -134,6 +134,6 @@ export const config = {
   // gets the page policy here. Every literal matches in any letter case, as in headers(). Next.js needs
   // this as a literal; static-paths.ts is the list it is built from, and a test checks they are equal.
   matcher: [
-    '/((?!(?:_[nN][eE][xX][tT]/[sS][tT][aA][tT][iI][cC]|_[nN][eE][xX][tT]/[iI][mM][aA][gG][eE])(?:/|$)|(?:[fF][aA][vV][iI][cC][oO][nN]\\.[iI][cC][oO])$|(?!(?:[aA][pP][iI]/[vV]1|[dD][oO][cC][sS]|[oO][pP][eE][nN][aA][pP][iI]\\.[jJ][sS][oO][nN])(?:/|$))(?:.*/)?[^/]+\\.(?:[sS][vV][gG]|[pP][nN][gG]|[jJ][pP][gG]|[jJ][pP][eE][gG]|[gG][iI][fF]|[wW][eE][bB][pP])$).*)',
+    '/((?!(?:_[nN][eE][xX][tT]/[sS][tT][aA][tT][iI][cC]|_[nN][eE][xX][tT]/[iI][mM][aA][gG][eE])(?:/|$)|(?:[fF][aA][vV][iI][cC][oO][nN]\\.[iI][cC][oO])$|(?!(?:[aA][pP][iI]/[vV]1|[aA][pP][iI]/[dD][oO][cC][sS]|[aA][pP][iI]/[oO][pP][eE][nN][aA][pP][iI]\\.[jJ][sS][oO][nN])(?:/|$))(?:.*/)?[^/]+\\.(?:[sS][vV][gG]|[pP][nN][gG]|[jJ][pP][gG]|[jJ][pP][eE][gG]|[gG][iI][fF]|[wW][eE][bB][pP])$).*)',
   ],
 };

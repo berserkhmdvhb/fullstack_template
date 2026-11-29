@@ -213,7 +213,10 @@ _EVERY_RESPONSE = [
     ("/x/.webp", _MISSING, _PAGE),
     # A case variant of a backend prefix is not the backend's: a frontend path with the page policy.
     ("/API/v1/x.svg", _MISSING, _PAGE),
-    ("/Docs/a.png", _MISSING, _PAGE),
+    ("/API/docs/a.png", _MISSING, _PAGE),
+    ("/Api/Docs/a.png", _MISSING, _PAGE),
+    # /docs is no longer a backend prefix: it is an ordinary image path, so it is static.
+    ("/Docs/a.png", _MISSING, _STATIC),
 ]
 
 
@@ -236,13 +239,13 @@ def test_a_chunk_response_is_one_policy_too(server: httpx.Client) -> None:
 def test_a_backend_path_ending_in_an_image_extension_still_reaches_the_backend(
     server: httpx.Client, path: str
 ) -> None:
-    """The static set never applies under the backend prefixes (/api/v1, /docs, /openapi.json)."""
+    """The static set never applies under the backend prefixes (/api/v1, /api/docs, the schema)."""
     res = server.get(path)
     assert res.headers.get("x-backend") == "stub", "the request did not reach the backend"
     assert len(res.headers.get_list("content-security-policy")) == 1
 
 
-@pytest.mark.parametrize("path", ["/docs/x.PNG", "/docs/a/b.svg"])
+@pytest.mark.parametrize("path", ["/api/docs/x.PNG", "/api/docs/a/b.svg"])
 def test_a_docs_path_ending_in_an_image_extension_keeps_the_backends_one_policy(
     server: httpx.Client, path: str
 ) -> None:
@@ -324,7 +327,8 @@ def _generated_paths(backend: list[str]) -> list[str]:
             )
         }
     )
-    pinned = ["/API/v1/x.svg", "/Api/v1/x.png", "/DOCS/x.svg", "/Docs/a.png", "/OpenAPI.json/x.svg"]
+    pinned = ["/API/v1/x.svg", "/Api/v1/x.png", "/API/DOCS/x.svg", "/Api/Docs/a.png"]
+    pinned += ["/API/OpenAPI.json/x.svg", "/DOCS/x.svg", "/Docs/a.png"]
     pinned += ["/favicon.ico", "/FAVICON.ICO", "/Favicon.ico", "/favicon.ico/x", "/a/favicon.ico"]
     return pinned + random.Random(20261122).sample(every, 400)  # noqa: S311 - a fixed sample
 

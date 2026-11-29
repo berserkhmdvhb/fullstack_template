@@ -501,6 +501,110 @@ STUB
   [ ! -e "$WORK_DIR/edge-hosts.json" ]
 }
 
+# ---- EDGE_API_HOST: the optional backend-only host, composed from EDGE_DOMAIN ---------------------
+api_hosts() { jq -c .edge.hosts "$WORK_DIR/edge-hosts.json"; }
+
+@test "EDGE_API_HOST unset or empty: no api host, the hosts file is byte-identical" {
+  EDGE_DOMAIN=lab.example.org run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  unset_out="$(cat "$WORK_DIR/edge-hosts.json")"
+  EDGE_API_HOST='' EDGE_DOMAIN=lab.example.org run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$WORK_DIR/edge-hosts.json")" = "$unset_out" ]
+  [ "$(api_hosts)" = '{"root":"svc-dev.lab.example.org"}' ]
+}
+
+@test "EDGE_API_HOST alone does nothing without a value: unset with no EDGE_DOMAIN writes no hosts file" {
+  EDGE_API_HOST='' run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [ ! -e "$WORK_DIR/edge-hosts.json" ]
+}
+
+@test "EDGE_API_HOST=true: <service>-api-<env> in dev and qa, <service>-api in production" {
+  for e in dev qa production; do
+    DEPLOY_ENV="$e" EDGE_API_HOST=true EDGE_DOMAIN=lab.example.org run bash "$SCRIPT"
+    [ "$status" -eq 0 ]
+    root="svc-$e.lab.example.org" api="svc-api-$e.lab.example.org"
+    if [ "$e" = production ]; then root=svc.lab.example.org api=svc-api.lab.example.org; fi
+    [ "$(api_hosts)" = "{\"root\":\"$root\",\"api\":\"$api\"}" ]
+  done
+}
+
+@test "EDGE_API_HOST=<label>: <label>.<domain>, in every environment" {
+  for e in dev production; do
+    DEPLOY_ENV="$e" EDGE_API_HOST=api EDGE_DOMAIN=lab.example.org run bash "$SCRIPT"
+    [ "$status" -eq 0 ]
+    [ "$(jq -r .edge.hosts.api "$WORK_DIR/edge-hosts.json")" = api.lab.example.org ]
+  done
+  EDGE_API_HOST=api-v2 EDGE_DOMAIN=lab.example.org run bash "$SCRIPT"
+  [ "$(jq -r .edge.hosts.api "$WORK_DIR/edge-hosts.json")" = api-v2.lab.example.org ]
+  EDGE_API_HOST="$(printf 'a%.0s' {1..63})" EDGE_DOMAIN=lab.example.org run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+}
+
+@test "EDGE_API_HOST: any other value is refused before any call, naming the variable, the value and the forms" {
+  for v in api.v2 API TRUE " true" "   " -api api- "$(printf 'a%.0s' {1..64})" "a_b" "true " "a b"; do
+    EDGE_API_HOST="$v" EDGE_DOMAIN=lab.example.org run bash "$SCRIPT"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"EDGE_API_HOST"* ]]
+    [[ "$output" == *"'$v'"* ]]
+    [[ "$output" == *"empty, true, or one lower-case DNS label without a dot"* ]]
+  done
+  [ ! -s "$LOG" ]
+}
+
+@test "EDGE_API_HOST without EDGE_DOMAIN is refused" {
+  for v in true api; do
+    EDGE_API_HOST="$v" run bash "$SCRIPT"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"EDGE_API_HOST needs EDGE_DOMAIN"* ]]
+  done
+  EDGE_API_HOST=true EDGE_DOMAIN='' run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [ ! -s "$LOG" ]
+}
+
+@test "EDGE_API_HOST equal to the root host is refused" {
+  EDGE_API_HOST=svc-dev EDGE_DOMAIN=lab.example.org run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"EDGE_API_HOST"* && "$output" == *"same host as the root"* && "$output" == *"svc-dev.lab.example.org"* ]]
+  DEPLOY_ENV=production EDGE_API_HOST=svc EDGE_DOMAIN=lab.example.org run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"same host as the root"* ]]
+  [ ! -s "$LOG" ]
+}
+
+@test "EDGE_API_HOST=true with a composed first label over 63 characters is refused" {
+  long="$(printf 'a%.0s' {1..60})"
+  SERVICE_NAME="$long" EDGE_API_HOST=true EDGE_DOMAIN=lab.example.org run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"EDGE_API_HOST=true"* && "$output" == *"63 characters"* ]]
+  [ ! -s "$LOG" ]
+}
+
+@test "EDGE_API_HOST=true on a preview: <service>-api-pr-<N> under the preview domain; a label is refused" {
+  DEPLOY_ENV=preview PREVIEW_PR=7 EDGE_API_HOST=true EDGE_DOMAIN=lab.example.org run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [ "$(jq -r '.edge.hosts | keys | join(" ")' "$WORK_DIR/preview-hosts.json")" = 'api root' ]
+  [ "$(jq -r .edge.hosts.root "$WORK_DIR/preview-hosts.json")" = svc-pr-7.invalid ]
+  [ "$(jq -r .edge.hosts.api "$WORK_DIR/preview-hosts.json")" = svc-api-pr-7.invalid ]
+  DEPLOY_ENV=preview PREVIEW_PR=8 PREVIEW_DOMAIN=pv.example.org CF_ACCESS_CLIENT_ID=i CF_ACCESS_CLIENT_SECRET=s EDGE_API_HOST=true run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .edge.hosts.api "$WORK_DIR/preview-hosts.json")" = svc-api-pr-8.pv.example.org ]
+  : > "$LOG"
+  DEPLOY_ENV=preview PREVIEW_PR=7 EDGE_API_HOST=api run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"EDGE_API_HOST"* && "$output" == *"preview"* && "$output" == *"every preview would share that host"* && "$output" == *"set it per environment, or use true"* ]]
+  [ ! -s "$LOG" ]
+}
+
+@test "EDGE_API_HOST is passed through DEPLOY_RENDER_ONLY like the other hosts" {
+  DEPLOY_RENDER_ONLY="$BATS_TEST_TMPDIR/r.yaml" EDGE_API_HOST=true EDGE_DOMAIN=lab.example.org run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  grep -qF -- "-f $WORK_DIR/edge-hosts.json" "$LOG"
+  [ "$(jq -r .edge.hosts.api "$WORK_DIR/edge-hosts.json")" = svc-api-dev.lab.example.org ]
+}
+
 @test "kind with PREVIEW_PR: the preview's release and namespace, the kind values (the test-only seam)" {
   DEPLOY_ENV=kind DEPLOY_ENV_KIND_TEST=1 KIND_VALUES="/k/a.yaml" PREVIEW_PR=3 run bash "$SCRIPT"
   [ "$status" -eq 0 ]

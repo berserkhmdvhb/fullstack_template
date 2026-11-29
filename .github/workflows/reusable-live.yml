@@ -51,8 +51,8 @@ jobs:
           python tests/utils/wait_for_service.py "http://127.0.0.1:${FRONTEND_PORT:-3000}/" 60 0.5 Frontend
           # Fail fast when the client bundles are not served, before the browser run.
           python tests/utils/check_hydration.py "http://127.0.0.1:${FRONTEND_PORT:-3000}" 30 1 Frontend
-      # The frontend is the one public port of this stack: it serves the pages and proxies /api, /docs and
-      # /openapi.json, so test_full_stack.py (which skips without PUBLIC_PORT) targets it.
+      # The frontend is the one public port of this stack: it serves the pages and forwards /api/v1, /api/docs
+      # and /api/openapi.json to the backend, so test_full_stack.py (which skips without PUBLIC_PORT) targets it.
       - name: Backend live suite
         timeout-minutes: 30
         run: PUBLIC_PORT="${FRONTEND_PORT:-3000}" make test-live

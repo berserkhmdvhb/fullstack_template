@@ -585,6 +585,14 @@ ENVF
   [[ "$output" != *"prod-project"*"environments/dev/variables"* ]]
 }
 
+@test "EDGE_API_HOST is set per environment from the vars-file" {
+  printf 'ENV_production_EDGE_API_HOST=api\nENV_dev_EDGE_API_HOST=true\n' >> "$VARS"
+  run "$SCRIPT" --repo o/r --vars-file "$VARS"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"DRY-RUN POST /repos/o/r/environments/production/variables"$'\n''{"name":"EDGE_API_HOST","value":"api"}'* ]]
+  [[ "$output" == *"DRY-RUN POST /repos/o/r/environments/dev/variables"$'\n''{"name":"EDGE_API_HOST","value":"true"}'* ]]
+}
+
 @test "an unknown ENV_production_ name is refused" {
   echo 'ENV_production_GKE_CLUSTR=apps-prod' >> "$VARS"
   run "$SCRIPT" --repo o/r --vars-file "$VARS"

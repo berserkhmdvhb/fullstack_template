@@ -8,7 +8,8 @@ Covers:
 - Against a deployed public reverse-proxy edge (in production, the
   Gateway API edge) when one is explicitly targeted via PUBLIC_PORT.
 
-These tests need one public port that routes "/", "/api/*", "/docs" and
+These tests need one public port that routes "/" and "/api/*" (the API, its
+docs and its schema) and
 "/api/healthz". In the CI ``live`` job (``entrypoint.sh --mode all``) that port is the
 Next.js frontend, which serves the pages and proxies the API and the docs; the job
 sets PUBLIC_PORT to it. It also serves its own static files (see ``test_header_set.py``).
@@ -121,23 +122,37 @@ async def test_public_healthz() -> None:
 @pytest.mark.live
 @pytest.mark.asyncio
 async def test_public_docs_accessible() -> None:
-    """GET /docs via the public edge should be accessible."""
+    """GET /api/docs via the public edge should be accessible."""
     public_url = _public_url()
 
     async with _client(base_url=public_url, timeout=10.0) as client:
-        res = await client.get("/docs")
+        res = await client.get("/api/docs")
 
         assert res.status_code == status.HTTP_200_OK
 
 
 @pytest.mark.live
 @pytest.mark.asyncio
-async def test_public_openapi_spec() -> None:
-    """GET /openapi.json via the public edge should return valid spec."""
+async def test_the_old_docs_path_is_the_frontends_not_the_backends() -> None:
+    """GET /docs reaches the frontend (its not-found page), never the backend's Swagger UI."""
     public_url = _public_url()
 
     async with _client(base_url=public_url, timeout=10.0) as client:
-        res = await client.get("/openapi.json")
+        res = await client.get("/docs")
+
+        assert res.status_code == status.HTTP_404_NOT_FOUND
+        assert "swagger-ui" not in res.text.lower()
+        assert "cdn.jsdelivr.net" not in res.headers.get("content-security-policy", "")
+
+
+@pytest.mark.live
+@pytest.mark.asyncio
+async def test_public_openapi_spec() -> None:
+    """GET /api/openapi.json via the public edge should return valid spec."""
+    public_url = _public_url()
+
+    async with _client(base_url=public_url, timeout=10.0) as client:
+        res = await client.get("/api/openapi.json")
 
         assert res.status_code == status.HTTP_200_OK
         data = res.json()

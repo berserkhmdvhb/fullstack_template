@@ -9,7 +9,7 @@ front of the API. One Helm chart deploys them all, and `values.<env>.yaml` holds
 
 ## The request path
 
-One routes list feeds every edge: `/api`, `/docs` and `/openapi.json` go to the backend, everything else to the
+One routes list feeds every edge: `/api` (the data routes, the docs and the schema) goes to the backend, everything else to the
 frontend. `edge.mode` picks how traffic reaches the two Services, and `waf.enabled` puts the WAF in front of the
 API routes.
 
@@ -24,7 +24,7 @@ flowchart LR
   end
   user --> edge
   edge -->|"/ : pages"| fe["frontend<br/>Next.js server"]
-  edge -->|"/api, /docs, /openapi.json"| api{"waf.enabled?"}
+  edge -->|"/api"| api{"waf.enabled?"}
   fe -->|"server-side API calls"| api
   api -->|"false"| be["backend<br/>FastAPI"]
   api -.->|"true"| waf["WAF<br/>Coraza in Envoy"]
