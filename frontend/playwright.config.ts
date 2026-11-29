@@ -3,7 +3,7 @@
  *
  * @remarks
  * - Base URL: the Next.js frontend (default http://localhost:3000), which serves the app
- * routes and proxies /api, /docs, /openapi.json to the backend.
+ * routes and proxies /api to the backend.
  * - Test directory: e2e/
  * - Reporter: list + html
  * - Timeout: 30s per test
@@ -64,8 +64,8 @@ export default defineConfig({
   reporter: [['list'], ['html', { open: 'never' }]],
   timeout: 30_000,
   use: {
-    // Target the Next.js frontend, the single entry point. It serves the app routes and proxies /api, /docs,
-    // /openapi.json to the backend (see frontend/proxy.ts). The port follows the running stack (see
+    // Target the Next.js frontend, the single entry point. It serves the app routes and proxies /api (the data routes, the
+    // docs and the schema) to the backend (see frontend/proxy.ts). The port follows the running stack (see
     // resolveFrontendPort).
     baseURL,
     // Traces keep request headers, so they are only recorded on a retry after a failure. The CI

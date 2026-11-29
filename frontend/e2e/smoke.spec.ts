@@ -3,7 +3,7 @@
  *
  * @remarks
  * These tests run against the Next.js frontend (default :3000), which serves the app
- * routes and proxies /api/v1, /docs, /openapi.json to the backend (see
+ * routes and proxies /api/v1, /api/docs, /api/openapi.json to the backend (see
  * frontend/proxy.ts).
  *
  * @packageDocumentation
@@ -50,12 +50,21 @@ test.describe('Backend API (proxied by Next.js)', () => {
   });
 
   test('should proxy API docs', async ({ request }) => {
-    const response = await request.get('/docs');
+    const response = await request.get('/api/docs');
     expect(response.status()).toBe(200);
   });
 
+  test('should answer the old /docs from the frontend, not the backend', async ({ request }) => {
+    const response = await request.get('/docs');
+    expect(response.status()).toBe(404);
+    expect(await response.text()).not.toContain('swagger-ui');
+    const policy = response.headers()['content-security-policy'] ?? '';
+    expect(policy).toContain("'nonce-");
+    expect(policy).not.toContain('cdn.jsdelivr.net');
+  });
+
   test('should proxy OpenAPI spec', async ({ request }) => {
-    const response = await request.get('/openapi.json');
+    const response = await request.get('/api/openapi.json');
     expect(response.status()).toBe(200);
 
     const body = (await response.json()) as { openapi: string; info: { title: string } };

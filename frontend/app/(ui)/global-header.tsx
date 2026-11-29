@@ -16,24 +16,26 @@ import { usePathname } from 'next/navigation';
 import React, { type JSX } from 'react';
 
 import { API_BASE } from '@/lib/config';
+import { DOCS_PATH } from '@/static-paths';
 import { useTheme } from './theme-provider';
 
-// FastAPI serves its Swagger UI at the API *origin* root (`/docs`), NOT under
-// the `/api/v1` prefix the browser uses for data calls. Derive that origin from
-// the same `NEXT_PUBLIC_API_URL` the data client uses so the "API Docs" link
-// resolves correctly wherever the API lives. A bare relative `/docs` resolves
-// against the frontend origin: it works only where the edge routes `/docs` to
-// the backend on that host (every committed environment: one host, relative
-// `/api/v1`); a port-forwarded frontend would hit the Next.js router and 404.
-//
-// With an absolute `NEXT_PUBLIC_API_URL` (a separate API host) the link points at
-// that origin; with the relative `/api/v1` it becomes `/docs` on the page's own host.
+// FastAPI serves its Swagger UI under `/api` (`DOCS_PATH`), beside the data routes, so the
+// edge routes every `/api` path to the backend. Derive the API origin from the same
+// `NEXT_PUBLIC_API_URL` the data client uses so the "API Docs" link resolves correctly wherever
+// the API lives. With an absolute `NEXT_PUBLIC_API_URL` (a separate API host) the link points at
+// that origin; with the relative `/api/v1` it is `DOCS_PATH` on the page's own host. A
+// port-forwarded frontend reaches the backend's page through the proxy (proxy.ts).
 const API_ORIGIN = API_BASE.startsWith('http') ? new URL(API_BASE).origin : '';
 
 const NAV_LINKS = [
   { href: '/', label: 'Home', icon: Home, prefetch: 'auto' as const },
   { href: '/items', label: 'Items', icon: List, prefetch: 'auto' as const },
-  { href: `${API_ORIGIN}/docs`, label: 'API Docs', icon: BookOpen, prefetch: false as const },
+  {
+    href: `${API_ORIGIN}${DOCS_PATH}`,
+    label: 'API Docs',
+    icon: BookOpen,
+    prefetch: false as const,
+  },
 ];
 
 /**
@@ -73,7 +75,7 @@ export function GlobalHeader(): JSX.Element {
               <Link
                 key={link.href}
                 href={link.href}
-                // /docs is the backend's page: prefetching it would make the frontend proxy call the backend.
+                // DOCS_PATH is the backend's page: prefetching it would make the frontend proxy call the backend.
                 prefetch={link.prefetch}
                 className={`group flex min-h-9 items-center gap-2 whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
                   isActive

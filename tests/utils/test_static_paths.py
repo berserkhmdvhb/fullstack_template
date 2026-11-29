@@ -36,8 +36,8 @@ def test_template_literal_fails() -> None:
 def test_real_file_resolves_to_paths() -> None:
     assert parse_backend_paths(_REAL.read_text(encoding="utf-8")) == [
         "/api/v1",
-        "/docs",
-        "/openapi.json",
+        "/api/docs",
+        "/api/openapi.json",
     ]
 
 

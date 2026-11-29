@@ -2,7 +2,7 @@
  * Accessibility gate: axe scans every app page in both themes at desktop and phone widths.
  *
  * @remarks
- * Zero violations are allowed for WCAG 2.0/2.1 A and AA plus 2.2 AA. No rule is disabled. `/docs` is
+ * Zero violations are allowed for WCAG 2.0/2.1 A and AA plus 2.2 AA. No rule is disabled. `/api/docs` is
  * the backend's Swagger UI (a third-party page), so it is not scanned here. The items API is
  * answered by a fixture, so the page renders the same list with or without a backend.
  *

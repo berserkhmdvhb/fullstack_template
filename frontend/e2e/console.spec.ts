@@ -20,9 +20,9 @@ for (const theme of ['light', 'dark'] as const) {
         if (message.type() === 'error') problems.push(`console: ${message.text()}`);
       });
       page.on('pageerror', (error) => problems.push(`pageerror: ${error.message}`));
-      // /docs is the backend's page: nothing may prefetch it, or the frontend proxy calls the backend.
+      // /api/docs is the backend's page: nothing may prefetch it, or the frontend proxy calls the backend.
       page.on('request', (request) => {
-        if (new URL(request.url()).pathname === '/docs')
+        if (new URL(request.url()).pathname === '/api/docs')
           problems.push(`prefetched ${request.url()}`);
       });
       page.on('response', (response) => {

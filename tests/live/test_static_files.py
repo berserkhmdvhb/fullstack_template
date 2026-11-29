@@ -236,13 +236,13 @@ def test_a_chunk_response_is_one_policy_too(server: httpx.Client) -> None:
 def test_a_backend_path_ending_in_an_image_extension_still_reaches_the_backend(
     server: httpx.Client, path: str
 ) -> None:
-    """The static set never applies under the backend prefixes (/api/v1, /docs, /openapi.json)."""
+    """The static set never applies under the backend prefixes (/api/v1, /api/docs, the schema)."""
     res = server.get(path)
     assert res.headers.get("x-backend") == "stub", "the request did not reach the backend"
     assert len(res.headers.get_list("content-security-policy")) == 1
 
 
-@pytest.mark.parametrize("path", ["/docs/x.PNG", "/docs/a/b.svg"])
+@pytest.mark.parametrize("path", ["/api/docs/x.PNG", "/api/docs/a/b.svg"])
 def test_a_docs_path_ending_in_an_image_extension_keeps_the_backends_one_policy(
     server: httpx.Client, path: str
 ) -> None:
