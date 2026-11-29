@@ -26,8 +26,12 @@ tests:
           pattern: 'your-service-name\.your-domain\.example\s+\^/api\(/\|\$\)\s+http://svc-your-service-name-backend.app.svc.cluster.local:8000'
       - matchRegexRaw:
           pattern: 'your-service-name\.your-domain\.example\s+\(empty\)\s+http://svc-your-service-name-frontend.app.svc.cluster.local:3000'
+      - notMatchRegexRaw:
+          pattern: '\^/(docs|openapi)'
       - matchRegexRaw:
-          pattern: 'your-service-name\.your-domain\.example\s+\^/openapi\\\.json\$\s+http://svc-your-service-name-backend.app.svc.cluster.local:8000'
+          pattern: '(?s)your-service-name\.your-domain\.example\s+\^/api\(/\|\$\)\s.*\(empty\)\s+http://svc-your-service-name-frontend'
+      - notMatchRegexRaw:
+          pattern: '(?s)\(empty\)\s+http://[^\n]*\n\s*your-service-name\.your-domain\.example\s'
       - notMatchRegexRaw:
           pattern: 'svc-api\.example\.org'
       - matchSnapshotRaw: {}
@@ -40,8 +44,6 @@ tests:
     asserts:
       - matchRegexRaw:
           pattern: 'svc-api\.example\.org\s+\^/api\(/\|\$\)\s+http://svc-your-service-name-backend.app.svc.cluster.local:8000'
-      - matchRegexRaw:
-          pattern: 'svc-api\.example\.org\s+\^/openapi\\\.json\$\s'
       - notMatchRegexRaw:
           pattern: 'svc-api\.example\.org\s+\(empty\)'
       - matchSnapshotRaw: {}

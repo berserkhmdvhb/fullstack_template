@@ -47,8 +47,6 @@ tests:
               http:
                 paths:
                   - {path: /api, pathType: Prefix, backend: {service: {name: svc-your-service-name-backend, port: {number: 8000}}}}
-                  - {path: /docs, pathType: Prefix, backend: {service: {name: svc-your-service-name-backend, port: {number: 8000}}}}
-                  - {path: /openapi.json, pathType: Exact, backend: {service: {name: svc-your-service-name-backend, port: {number: 8000}}}}
                   - {path: /, pathType: Prefix, backend: {service: {name: svc-your-service-name-frontend, port: {number: 3000}}}}
       - matchSnapshot: {}
 
@@ -68,8 +66,6 @@ tests:
             http:
               paths:
                 - {path: /api, pathType: Prefix, backend: {service: {name: svc-your-service-name-backend, port: {number: 8000}}}}
-                - {path: /docs, pathType: Prefix, backend: {service: {name: svc-your-service-name-backend, port: {number: 8000}}}}
-                - {path: /openapi.json, pathType: Exact, backend: {service: {name: svc-your-service-name-backend, port: {number: 8000}}}}
       - matchSnapshot: {}
 
   - it: className, annotations and TLS render when set
@@ -133,7 +129,7 @@ tests:
           path: spec.rules[0].http.paths[0].backend.service
           value: {name: svc-your-service-name-waf, port: {number: 8080}}
       - equal:
-          path: spec.rules[0].http.paths[3].backend.service
+          path: spec.rules[0].http.paths[1].backend.service
           value: {name: svc-your-service-name-frontend, port: {number: 3000}}
 
   - it: a backend-only list renders the root rule and no null paths

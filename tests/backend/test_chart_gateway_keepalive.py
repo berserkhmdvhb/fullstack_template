@@ -90,7 +90,7 @@ def test_no_line_of_the_values_file_runs_past_the_wrap_width() -> None:
 
 
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
-PREFIXES = {"/api", "/docs", "/openapi.json"}
+PREFIXES = {"/api"}
 
 
 def _envoy_config() -> dict[str, Any]:

@@ -26,20 +26,6 @@ an api host adds a rule with the backend routes only:
                 pathType: Prefix
               - backend:
                   service:
-                    name: svc-your-service-name-backend
-                    port:
-                      number: 8000
-                path: /docs
-                pathType: Prefix
-              - backend:
-                  service:
-                    name: svc-your-service-name-backend
-                    port:
-                      number: 8000
-                path: /openapi.json
-                pathType: Exact
-              - backend:
-                  service:
                     name: svc-your-service-name-frontend
                     port:
                       number: 3000
@@ -55,20 +41,6 @@ an api host adds a rule with the backend routes only:
                       number: 8000
                 path: /api
                 pathType: Prefix
-              - backend:
-                  service:
-                    name: svc-your-service-name-backend
-                    port:
-                      number: 8000
-                path: /docs
-                pathType: Prefix
-              - backend:
-                  service:
-                    name: svc-your-service-name-backend
-                    port:
-                      number: 8000
-                path: /openapi.json
-                pathType: Exact
 derives the one host rule from the routes list:
   1: |
     apiVersion: networking.k8s.io/v1
@@ -95,20 +67,6 @@ derives the one host rule from the routes list:
                       number: 8000
                 path: /api
                 pathType: Prefix
-              - backend:
-                  service:
-                    name: svc-your-service-name-backend
-                    port:
-                      number: 8000
-                path: /docs
-                pathType: Prefix
-              - backend:
-                  service:
-                    name: svc-your-service-name-backend
-                    port:
-                      number: 8000
-                path: /openapi.json
-                pathType: Exact
               - backend:
                   service:
                     name: svc-your-service-name-frontend

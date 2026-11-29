@@ -8,7 +8,7 @@ metadata:
     app.kubernetes.io/component: config
 data:
   {{- toYaml .Values.config | nindent 2 }}
-  # Runtime proxy target for the frontend's same-origin /api/v1, /docs and /openapi.json calls
+  # Runtime proxy target for the frontend's same-origin /api calls (data, /api/docs, /api/openapi.json)
   # (frontend/proxy.ts reads it per request). The in-cluster backend Service, or the WAF Service
   # when waf.enabled (chart.backendURL); the browser never sees it. A runtime env, so one image
   # serves every environment.
