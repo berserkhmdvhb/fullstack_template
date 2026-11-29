@@ -88,8 +88,8 @@ uses_of() {
 # The allow-list, as owner/repo.
 ALLOWED="$("$REPO_ROOT/scripts/github-settings.sh" --print-allowlist)"
 [[ -n "$ALLOWED" ]] || { echo "error: --print-allowlist printed nothing" >&2; exit 1; }
-# allowed OWNER/REPO[/SUB]: the allow-list holds the full path or owner/repo (the list itself holds both forms).
-allowed() { grep -qxF "$1@*" <<<"$ALLOWED" || grep -qxF "$(cut -d/ -f1,2 <<<"$1")@*" <<<"$ALLOWED"; }
+# allowed OWNER/REPO[/SUB]: the full path must be listed (owner/repo@* is not known to cover a subpath action).
+allowed() { grep -qxF "$1@*" <<<"$ALLOWED"; }
 
 # The SHA-pinned actions our workflows and composite actions use.
 mapfile -t PINNED < <(
@@ -108,7 +108,7 @@ for wrapper in "${PINNED[@]}"; do
     nest_repo="${nested%@*}"
     if ! allowed "$nest_repo" && [[ -z "${SEEN[$chain]:-}" ]]; then
       SEEN[$chain]=1
-      echo "error: ${wrapper%@*} calls ${nested%@*}, which is not in the Actions allow-list; GitHub checks nested uses: too, so the job would fail." >&2
+      echo "error: ${wrapper%@*} calls ${nested%@*}, which is not in the Actions allow-list (its full path must be listed); GitHub checks nested uses: too, so the job would fail." >&2
       echo "       Fix: add $nest_repo to NESTED_ACTIONS in scripts/github-settings.sh, then re-run that script with --apply." >&2
       fail=1
     fi

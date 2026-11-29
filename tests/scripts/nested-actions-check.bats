@@ -176,16 +176,20 @@ STUB
   [[ "$output" == *"empty or has no top-level runs:"* ]]
 }
 
-@test "a nested subpath action is named in full and judged by its full path or its repository" {
+@test "a subpath of an already-listed repository fails when its full path isn't listed" {
   uses acme/wrap
-  fixture acme/wrap $'runs:\n  steps:\n    - uses: evil/inner/sub@'"$SHA_B"
-  fixture evil/inner/sub 'runs: {using: node24, main: index.js}'
+  fixture acme/wrap $'runs:\n  steps:\n    - uses: github/codeql-action/unlisted@'"$SHA_B"
+  fixture github/codeql-action/unlisted 'runs: {using: node24, main: index.js}'
   run "$SCRIPT"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"acme/wrap calls evil/inner/sub,"* ]]
-  [[ "$output" == *"add evil/inner/sub to NESTED_ACTIONS"* ]]
-  fixture acme/wrap $'runs:\n  steps:\n    - uses: github/codeql-action/analyze@'"$SHA_B"
-  fixture github/codeql-action/analyze 'runs: {using: node24, main: index.js}'
+  [[ "$output" == *"acme/wrap calls github/codeql-action/unlisted,"* ]]
+  [[ "$output" == *"add github/codeql-action/unlisted to NESTED_ACTIONS"* ]]
+}
+
+@test "a nested subpath action passes when its full path is listed" {
+  uses acme/wrap
+  fixture acme/wrap $'runs:\n  steps:\n    - uses: github/codeql-action/init@'"$SHA_B"
+  fixture github/codeql-action/init 'runs: {using: node24, main: index.js}'
   run "$SCRIPT"
   [ "$status" -eq 0 ]
 }

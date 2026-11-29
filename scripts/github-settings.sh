@@ -65,7 +65,8 @@ PRINT_ALLOWLIST=0
 # The allowlist is every action a `uses:` line names (local and docker:// skipped), as the full path
 # (github/codeql-action/init@*) and as owner/repo@*, so it holds under either reading of the match.
 # GitHub checks the `uses:` inside a composite action too, so it also holds the actions that our pinned composite
-# actions call; no workflow names them, so they are listed here. Keep it in step with the pins:
+# actions call; no workflow names them, so they are listed here, each as its full path (a subpath action as owner/repo/sub).
+# Keep it in step with the pins:
 # scripts/ci/nested-actions-check.sh (the pins job) fails when a pinned wrapper calls an action that is missing.
 #   actions/attest   called by actions/attest-build-provenance and actions/attest-sbom
 NESTED_ACTIONS=(actions/attest)
