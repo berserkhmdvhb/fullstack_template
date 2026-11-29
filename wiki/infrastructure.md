@@ -552,18 +552,25 @@ others `<service>-dev.<domain>` and `<service>-qa.<domain>`; a pull request prev
 `<service>-pr-<N>.<preview-zone>`. The reasons, and the apex option, are in
 [ADR-0042](./adr/0042-one-hostname-per-environment.md).
 
-The committed values keep their placeholder host. At deploy time the GitHub environment variable `EDGE_DOMAIN` composes the real one in that scheme (`<service>.<EDGE_DOMAIN>` in production, `<service>-<env>.<EDGE_DOMAIN>` otherwise), so no real domain is committed ([Cloudflare 9.3](./cloudflare-setup.md#93-edge_domain-and-the-apps-settings)). `edge.hosts.api` is not composed.
+The committed values keep their placeholder host. At deploy time the GitHub environment variable `EDGE_DOMAIN` composes the real one in that scheme (`<service>.<EDGE_DOMAIN>` in production, `<service>-<env>.<EDGE_DOMAIN>` otherwise), so no real domain is committed ([Cloudflare 9.3](./cloudflare-setup.md#93-edge_domain-and-the-apps-settings)).
 
-Set `edge.hosts.api` (`<service>-api[-<env>].<domain>`) only for a backend-only host, when a client
-that is not a browser needs its own rules: a rate limit, an Access policy, a service token. It serves
-the `backend` routes, and joins the backend's `ALLOWED_HOSTS`, the Ingress TLS hosts and NOTES. Leave
-it empty otherwise. There is no `app` host: the schema refuses one.
+The optional `api` host (`edge.hosts.api`) is for a client that is not a browser and needs its own rules: a rate
+limit, an Access policy, a service token. The deploy composes it when the environment variable `EDGE_API_HOST` is
+`true` (`<service>-api[-<env>].<domain>`, `<service>-api-pr-<N>.<preview-zone>` on a preview) or one DNS label
+(`<label>.<domain>`, not on a preview); empty means none. It serves the `backend` routes only, so the `/api` route and
+no catch-all (any other path is a 404 there), and joins the backend's `ALLOWED_HOSTS`, the Ingress TLS hosts and
+NOTES. Set it, and route it: [Cloudflare setup, the `api` host](./cloudflare-setup.md#95-optional-the-api-host). There is no `app` host: the schema refuses one.
+
+Other names of the hostname plan are not chart hosts: `docs.<domain>` (the docs site on GitHub Pages),
+`status.<domain>` (an external status page) and `www` or the apex (a public site) live outside the cluster
+([Cloudflare setup, the hostname plan](./cloudflare-setup.md#22-the-hostname-plan)). Pages such as `/about` are paths on
+the app's host, never hosts.
 
 ### The routes list
 
-`edge.routes` in [`values.yaml`](../charts/your-service-name/values.yaml): `/api` (the data routes, the
+`edge.routes` in [`values.yaml`](../charts/your-service-name/values.yaml) holds exactly two routes: `/api` (the data routes, the
 docs at `/api/docs` and the schema at `/api/openapi.json`) goes to `backend`, everything else to `frontend`. The root host serves every route,
-the optional api host the `backend` routes only; there is no frontend-only host. `backend` is the API
+the optional api host the `backend` route only; there is no frontend-only host. `backend` is the API
 Service, or the WAF Service when `waf.enabled`. Gateway mode renders it into the HTTPRoutes, ingress mode into
 the Ingress rules.
 
@@ -571,12 +578,12 @@ In tunnel mode the same list is the tunnel's route table. `helm install` prints 
 again with `helm get notes <release> -n <namespace>`), one line per hostname and route, with the path
 as cloudflared matches it and the in-cluster URL to point the tunnel at. cloudflared reads a published
 route's path as an unanchored regular expression, so NOTES prints it anchored: a `PathPrefix` `/api`
-becomes `^/api(/|$)`, an `Exact` `/healthz` becomes `^/healthz$`, and the `PathPrefix` `/`
+becomes `^/api(/|$)`, a custom `Exact` `/healthz` route you add (not a default) would become `^/healthz$`, and the `PathPrefix` `/`
 is the catch-all, an empty path, printed last on its host, because the first matching route wins. The
 lines are sorted as the Gateway and Ingress modes match: exact paths first, then the longest prefix,
 whatever the order of `edge.routes`. The
 full table for the default values, release `svc` in namespace `app`, with no api host set (with
-`edge.hosts.api` set, the `backend` line repeats on that host):
+`edge.hosts.api` set, the `backend` line repeats on that host and the frontend line does not):
 
 ```text
 your-service-name.your-domain.example   ^/api(/|$)        http://svc-your-service-name-backend.app.svc.cluster.local:8000
