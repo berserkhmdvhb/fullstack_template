@@ -422,7 +422,7 @@ applied_state() {
   [[ "$output" == *'"github/codeql-action/init@*"'* ]]
   [[ "$output" == *'"actions/cache/restore@*"'* ]]
   [[ "$output" != *'"./.github'* ]]
-  [[ "$output" != *'pragent'* ]]  # a docker:// step is pinned by digest, not an allowlisted action
+  [[ "$output" != *'pragent'* ]]  # the review step is a run: step (docker run, pinned by digest), not an allowlisted action
 }
 
 @test "--print-allowlist lists the derived and the nested patterns, one per line, with no API call" {
