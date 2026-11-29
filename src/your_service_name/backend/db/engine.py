@@ -139,6 +139,7 @@ async def get_session() -> AsyncGenerator[AsyncSession, None]:
     Notes
     -----
     - Commits on success, rolls back on exception.
+    - `DbSession` declares it function-scoped, so the commit runs before the response is sent.
     - Always closes the session in the finally block.
     - Raises RuntimeError if the session factory is unavailable (e.g., after close_db).
     """
@@ -161,7 +162,8 @@ async def get_session() -> AsyncGenerator[AsyncSession, None]:
             await session.close()
 
 
-DbSession = Annotated[AsyncSession, Depends(get_session)]
+# Function-scoped: the dependency exits (and commits) before the response is sent, not after.
+DbSession = Annotated[AsyncSession, Depends(get_session, scope="function")]
 
 
 async def init_db(app: FastAPI) -> None:
