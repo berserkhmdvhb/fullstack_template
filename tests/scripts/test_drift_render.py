@@ -122,7 +122,9 @@ def test_the_api_host_is_composed_by_the_deployed_commits_deploy_path(tmp_path: 
     done = _run(tmp_path, repo, sha, EDGE_DOMAIN="lab.example.org", EDGE_API_HOST="true")
     assert done.returncode == 0, done.stdout + done.stderr
     hosts = json.loads((tmp_path / "drift-dev" / "edge-hosts.json").read_text())
-    assert hosts == {"edge": {"hosts": {"root": "svc-dev.lab.example.org", "api": "svc-api-dev.lab.example.org"}}}
+    assert hosts == {
+        "edge": {"hosts": {"root": "svc-dev.lab.example.org", "api": "svc-api-dev.lab.example.org"}}
+    }
     assert "svc-api-dev.lab.example.org" in (tmp_path / "render.yaml").read_text()
 
 
