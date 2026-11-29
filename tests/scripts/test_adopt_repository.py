@@ -152,7 +152,12 @@ def test_the_readme_badges_name_one_real_repository() -> None:
         assert badge in readme, badge
     repos = {m for rx in BADGE_REPO for m in re.findall(rx, readme)}
     assert len(repos) == 1, repos
-    assert repos != {"your-org/your-repo"}
+
+
+@TEMPLATE_ONLY
+def test_the_template_readme_badges_do_not_name_the_placeholder() -> None:
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "your-org/your-repo" not in readme
 
 
 @TEMPLATE_ONLY
