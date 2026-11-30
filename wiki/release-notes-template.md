@@ -48,7 +48,7 @@ Every adopter action is in the Upgrading list of the [`[4.0.0]` block](../CHANGE
 - Values: `waf.envoyImage` / `waf.wasmImage` removed, `postgresql.image` and `clientImage` are `{repository, tag, digest}`, `externalDatabase.port` removed, a second secret source fails the render
 - `secrets.externalSecret.remoteKeys` is replaced by `keys` and `remoteKeyTemplate`
 - The chart needs Kubernetes 1.34 or later and no longer creates its namespaces or quota (a one-time admin bootstrap does)
-- npm becomes pnpm, pre-commit becomes prek, and the developer toolchain moves to mise
+- pnpm replaces npm, prek runs the git hooks, and the developer toolchain moves to mise
 - The changelog moved to `CHANGELOG.md` at the repository root
 - Each with its migration step: the Upgrading list of the [`[4.0.0]` block](../CHANGELOG.md#400--2026-11-30)
 
