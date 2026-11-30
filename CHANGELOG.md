@@ -9,6 +9,8 @@ All notable changes to this project, following [Keep a Changelog](https://keepac
 <!-- Future changes accumulate here. When cutting a release, rename this heading to the
      version + date and open a fresh [Unreleased] above it (see wiki/releasing.md). -->
 
+## [4.0.0] — 2026-11-30
+
 ### Upgrading
 
 The adopter actions: the steps an existing release needs, gathered from the entries below (each links the section that
