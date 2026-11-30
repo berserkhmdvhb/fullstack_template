@@ -32,7 +32,7 @@ upgrade below then re-applies a few changes you already have, which merge cleanl
 
 ## Upgrading
 
-1. **Compare the versions.** Read your `.template-version`, then the template's [Changelog](./changelog.md): every
+1. **Compare the versions.** Read your `.template-version`, then the template's [Changelog](../CHANGELOG.md): every
    release after yours, and `[Unreleased]` if you take `main`.
 2. **Read the adopter actions.** Each release's **Upgrading** list gathers the steps a running deployment needs (a
    bootstrap re-run, a settings re-run, a new value). From the first release on, every other entry says "Nothing to
@@ -69,7 +69,7 @@ upgrade below then re-applies a few changes you already have, which merge cleanl
 ## Conflicts with the renamed placeholders
 
 **Files your copy owns.** Keep your own `.release-please-manifest.json`, `.release-please-version` and
-`wiki/changelog.md` (your releases and their notes), and `.template-version` apart from the new version you write
+`CHANGELOG.md` (your releases and their notes), and `.template-version` apart from the new version you write
 into it. On a conflict in one of them take yours (`git checkout --ours <file>`); a merge that brought template
 changes into one cleanly is undone with `git checkout HEAD -- <file>` before you commit. The release commits the
 cherry-pick above skips are the template's `chore(main): release …` commits, which touch only these files.

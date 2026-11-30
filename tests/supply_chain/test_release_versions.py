@@ -44,7 +44,7 @@ def test_release_please_tracks_one_root_package_with_the_simple_strategy() -> No
     manifest = json.loads((REPO / ".release-please-manifest.json").read_text(encoding="utf-8"))
     assert set(manifest) == {"."}
     assert SEMVER.match(manifest["."])
-    # The hand-written wiki/changelog.md stays the one changelog.
+    # The hand-written CHANGELOG.md stays the one changelog.
     assert config["skip-changelog"] is True
 
 

@@ -1,7 +1,7 @@
 # Release Notes — v3.0.0
 
 > Fill this in at tag time. The category bodies are pre-filled from the `[3.0.0]` block of
-> [`changelog.md`](./changelog.md) — copy them into the GitHub release, then set the tag, date, and
+> [`CHANGELOG.md`](../CHANGELOG.md) — copy them into the GitHub release, then set the tag, date, and
 > image tag. Tag policy and the release pipeline are in [`versioning.md`](./versioning.md) and
 > [`releasing.md`](./releasing.md).
 

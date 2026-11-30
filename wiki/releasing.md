@@ -120,7 +120,7 @@ make test-coverage
 
 ### 2. Review the release pull request
 
-[`release-please.yml`](../.github/workflows/release-please.yml) keeps one open release pull request on `main`. It proposes the next version from the commit types since the last release (`fix` a patch, `feat` a minor, `!` or a `BREAKING CHANGE` footer a major; [release-please](https://github.com/googleapis/release-please#how-should-i-write-my-commits)) and bumps only [`.release-please-manifest.json`](../.release-please-manifest.json) and the inert `.release-please-version` ([Versioning](./versioning.md)). It writes no changelog: [`release-please-config.json`](../release-please-config.json) sets `skip-changelog`, so [`changelog.md`](./changelog.md) stays the one changelog. Before merging, move the `[Unreleased]` entries under the version the pull request proposes, in a pull request of its own.
+[`release-please.yml`](../.github/workflows/release-please.yml) keeps one open release pull request on `main`. It proposes the next version from the commit types since the last release (`fix` a patch, `feat` a minor, `!` or a `BREAKING CHANGE` footer a major; [release-please](https://github.com/googleapis/release-please#how-should-i-write-my-commits)) and bumps only [`.release-please-manifest.json`](../.release-please-manifest.json) and the inert `.release-please-version` ([Versioning](./versioning.md)). It writes no changelog: [`release-please-config.json`](../release-please-config.json) sets `skip-changelog`, so [`CHANGELOG.md`](../CHANGELOG.md) stays the one changelog. Before merging, move the `[Unreleased]` entries under the version the pull request proposes, in a pull request of its own.
 
 The one-time setup (the App, its permissions, the `release` environment and its secret, `RELEASE_APP_ID`, and a `bootstrap-sha` on a repository with history) is in [The release GitHub App](./github-repository-settings.md#the-release-github-app). Until it is done, the workflow is a green run with a notice.
 
@@ -171,7 +171,7 @@ release-please writes the draft's notes from the commit titles, and `release-ass
 
 > A pre-filled template for the next release lives at
 > [`release-notes-template.md`](./release-notes-template.md). Copy its category bodies from the
-> matching `[<version>]` block of [`changelog.md`](./changelog.md), then set the tag, date, and image
+> matching `[<version>]` block of [`CHANGELOG.md`](../CHANGELOG.md), then set the tag, date, and image
 > tag when you cut the release.
 
 ---

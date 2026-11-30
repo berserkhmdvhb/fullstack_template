@@ -264,7 +264,7 @@ in [`wiki/ROADMAP-supply-chain.md`](wiki/ROADMAP-supply-chain.md).
 Services are expected to stay aligned with ongoing updates on the templates.
 When the template introduces improvements (e.g., CI/CD stages improvements, security scans, updated versioning logic, Kubernetes manifests, etc.), developers need to adopt these changes in their service to remain compliant.
 
-See: [`changelog.md`](wiki/changelog.md)
+See: [`CHANGELOG.md`](CHANGELOG.md)
 
 ---
 

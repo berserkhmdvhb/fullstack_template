@@ -41,4 +41,4 @@ generate different file sets.
 ## Links
 
 - [Adaptation](../adaptation.md), [`infra/adapt/replace_service_name.sh`](../../infra/adapt/replace_service_name.sh)
-- [Changelog](../changelog.md), [Template upgrades](../template-upgrades.md)
+- [Changelog](../../CHANGELOG.md), [Template upgrades](../template-upgrades.md)

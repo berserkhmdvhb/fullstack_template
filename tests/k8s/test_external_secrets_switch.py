@@ -1,7 +1,7 @@
 # your-service-name — adaptable service template (see wiki/getting-started.md)
 """
 A live release switched from the chart's own Secret to the External Secrets Operator, on the kind
-cluster fst (wiki/changelog.md, Upgrading; wiki/gke-cluster-setup.md, External Secrets).
+cluster fst (CHANGELOG.md, Upgrading; wiki/gke-cluster-setup.md, External Secrets).
 
 Run with ``make kind-external-secrets-test`` after ``make kind-up kind-deploy``; ``make test``
 never collects it. The operator, OpenBao and the stores are test_external_secrets.py's, set up

@@ -95,7 +95,7 @@ _FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 # relative to where it lives), with or without a leading `./`.
 _SCRIPT_PATH = re.compile(r"(?<![\w./-])(?:\./)?(scripts/[\w./-]*[\w/])")
 # The changelog records what was removed, by name.
-_HISTORY = {"wiki/changelog.md"}
+_HISTORY = {"CHANGELOG.md"}
 
 
 def _code(text: str) -> list[str]:
@@ -332,7 +332,7 @@ def test_every_documented_make_develop_comes_after_the_pinned_python() -> None:
     offenders = {
         str(p.relative_to(ROOT)): calls
         for p in _docs()
-        if p.name != "changelog.md" and (calls := develop_without_python(p.read_text("utf-8")))
+        if p.name != "CHANGELOG.md" and (calls := develop_without_python(p.read_text("utf-8")))
     }
     assert offenders == {}
 
