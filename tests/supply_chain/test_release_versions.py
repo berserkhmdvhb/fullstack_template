@@ -161,3 +161,35 @@ def test_an_adopted_copys_first_release_is_the_configured_initial_version() -> N
     assert reset is not None
     assert reset.group(1) == "0.0.0"
     assert _config()["initial-version"] == "0.1.0"
+
+
+def _uncut_version(root: Path) -> str | None:
+    """The manifest's version when `CHANGELOG.md` has no `## [<version>]` heading for it, else None.
+    `0.0.0` (an adopted copy's reset manifest) was never released, so it needs no heading."""
+    manifest = json.loads((root / ".release-please-manifest.json").read_text(encoding="utf-8"))
+    version = str(manifest["."])
+    if version == "0.0.0":
+        return None
+    changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
+    heading = re.compile(rf"^## \[{re.escape(version)}\]", re.MULTILINE)
+    return None if heading.search(changelog) else version
+
+
+def test_the_changelog_is_cut_for_the_version_the_manifest_records() -> None:
+    """The release pull request bumps the manifest only, so its CI stays red until the changelog
+    has the version's heading (wiki/releasing.md, Creating a Release). Holds in an adopted copy too:
+    its manifest is 0.0.0."""
+    assert _uncut_version(REPO) is None
+
+
+def test_an_uncut_changelog_is_caught_and_a_cut_or_first_release_is_not(tmp_path: Path) -> None:
+    manifest = tmp_path / ".release-please-manifest.json"
+    changelog = tmp_path / "CHANGELOG.md"
+    changelog.write_text("## [Unreleased]\n\n## [3.0.0] — 2026-11-12\n", encoding="utf-8")
+    manifest.write_text('{".": "4.0.0"}', encoding="utf-8")
+    assert _uncut_version(tmp_path) == "4.0.0"
+    changelog.write_text("## [Unreleased]\n\n## [4.0.0] — 2026-11-30\n", encoding="utf-8")
+    assert _uncut_version(tmp_path) is None
+    manifest.write_text('{".": "0.0.0"}', encoding="utf-8")
+    changelog.write_text("## [Unreleased]\n", encoding="utf-8")
+    assert _uncut_version(tmp_path) is None

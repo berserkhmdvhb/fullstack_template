@@ -101,7 +101,7 @@ Only `release-assets` waits for the chart: the digests, the deploys (dev, qa, pr
 
 ### Pull request titles
 
-The repository merges by squash only, with the pull request title as the commit title ([GitHub repository settings](./github-repository-settings.md#what-the-script-sets)), so the title is what lands on `main`. [`pr-title.yml`](../.github/workflows/pr-title.yml) checks it is a Conventional Commit, `type(scope)!: subject` with the scope optional and the `!` optional unless the pull request carries the `breaking-change` label ([API lifecycle](./api-lifecycle.md)); the allowed types are the `types` list in that workflow (`build`, `chore`, `ci`, `docs`, `feat`, `fix`, `perf`, `refactor`, `revert`, `style`, `test`). It is a required check of the `main` ruleset ([GitHub repository settings](./github-repository-settings.md#required-status-checks)), so a red title cannot merge, and a pull request labelled `breaking-change` without the `!` cannot cut a minor or patch release. The bots' titles are fixed to `fix(deps): …` ([`renovate.json5`](../renovate.json5), [`dependabot.yml`](../.github/dependabot.yml); the comment in each says why), so a merged dependency update makes the next release a patch release ([Review the release pull request](#2-review-the-release-pull-request)).
+The repository merges by squash only, with the pull request title as the commit title ([GitHub repository settings](./github-repository-settings.md#what-the-script-sets)), so the title is what lands on `main`. [`pr-title.yml`](../.github/workflows/pr-title.yml) checks it is a Conventional Commit, `type(scope)!: subject` with the scope optional and the `!` optional unless the pull request carries the `breaking-change` label ([API lifecycle](./api-lifecycle.md)); the allowed types are the `types` list in that workflow (`build`, `chore`, `ci`, `docs`, `feat`, `fix`, `perf`, `refactor`, `revert`, `style`, `test`). It is a required check of the `main` ruleset ([GitHub repository settings](./github-repository-settings.md#required-status-checks)), so a red title cannot merge, and a pull request labelled `breaking-change` without the `!` cannot cut a minor or patch release. The bots' titles are fixed to `fix(deps): …` ([`renovate.json5`](../renovate.json5), [`dependabot.yml`](../.github/dependabot.yml); the comment in each says why), so a merged dependency update makes the next release a patch release ([Review the release pull request](#3-review-the-release-pull-request)).
 
 A pull request never reaches `release.yml`: no image is built, pushed, signed or deployed from one.
 
@@ -118,19 +118,29 @@ make test
 make test-coverage
 ```
 
-### 2. Review the release pull request
+### 2. Cut the changelog
 
-[`release-please.yml`](../.github/workflows/release-please.yml) keeps one open release pull request on `main`. It proposes the next version from the commit types since the last release (`fix` a patch, `feat` a minor, `!` or a `BREAKING CHANGE` footer a major; [release-please](https://github.com/googleapis/release-please#how-should-i-write-my-commits)) and bumps only [`.release-please-manifest.json`](../.release-please-manifest.json) and the inert `.release-please-version` ([Versioning](./versioning.md)). It writes no changelog: [`release-please-config.json`](../release-please-config.json) sets `skip-changelog`, so [`CHANGELOG.md`](../CHANGELOG.md) stays the one changelog. Before merging, move the `[Unreleased]` entries under the version the pull request proposes, in a pull request of its own.
+Before merging the release pull request, cut [`CHANGELOG.md`](../CHANGELOG.md) in a pull request of its own:
+
+1. rename `## [Unreleased]` to `## [<version>] — <date>`, the version the release pull request proposes and the day you expect to merge it;
+2. open a fresh `## [Unreleased]` above it (keep its comment);
+3. refresh [`release-notes-template.md`](./release-notes-template.md) from the new block.
+
+Do it first: the release pull request's CI fails until the heading is on `main` (`test_release_versions.py` checks the manifest's version against the changelog's headings), and release-please then refreshes the release pull request.
+
+### 3. Review the release pull request
+
+[`release-please.yml`](../.github/workflows/release-please.yml) keeps one open release pull request on `main`. It proposes the next version from the commit types since the last release (`fix` a patch, `feat` a minor, `!` or a `BREAKING CHANGE` footer a major; [release-please](https://github.com/googleapis/release-please#how-should-i-write-my-commits)) and bumps only [`.release-please-manifest.json`](../.release-please-manifest.json) and the inert `.release-please-version` ([Versioning](./versioning.md)). It writes no changelog: [`release-please-config.json`](../release-please-config.json) sets `skip-changelog`, so [`CHANGELOG.md`](../CHANGELOG.md) stays the one changelog. Cut the changelog before merging ([step 2](#2-cut-the-changelog)).
 
 The one-time setup (the App, its permissions, the `release` environment and its secret, `RELEASE_APP_ID`, and a `bootstrap-sha` on a repository with history) is in [The release GitHub App](./github-repository-settings.md#the-release-github-app). Until it is done, the workflow is a green run with a notice.
 
-### 3. Merge it
+### 4. Merge it
 
 Merging creates the `v*` tag and a **draft** GitHub Release with the App's token (`draft` and `force-tag-creation` in the config: a draft alone gets no tag until published). A tag made with `GITHUB_TOKEN` would trigger no workflow, so the token comes from the App, and the `release-tags` ruleset lets only that App create, update or delete `v*` tags ([GitHub repository settings](./github-repository-settings.md)): a `git push origin v1.2.3` by the owner is refused.
 
 > **First release: two things to watch.** If the token step fails on `client-id`, or release-please cannot force-push its release branch after a workflow file changed on `main`, see the watch item in [The release GitHub App](./github-repository-settings.md#the-release-github-app) (`app-id`; `permission-workflows: write`).
 
-### 4. Monitor the Run
+### 5. Monitor the Run
 
 Watch the runs in the repository's **Actions** tab. Both must pass:
 
