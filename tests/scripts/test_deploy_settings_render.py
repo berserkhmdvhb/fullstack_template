@@ -1,4 +1,4 @@
-"""The generated deploy-settings values file, rendered by the chart (scripts/ci/deploy-settings-lib.sh)."""
+"""The generated deploy-settings values file, rendered by the chart."""
 
 from __future__ import annotations
 
