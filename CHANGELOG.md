@@ -16,7 +16,7 @@ All notable changes to this project, following [Keep a Changelog](https://keepac
 
 ### Security
 
-- Public repositories: a step before the cluster login masks the project number inside a secret provider name and each CIDR of a secret list; error lines of the `EDGE_API_HOST` check no longer print the value or a host; a preview's public URL reaches the deployments page only when `PREVIEW_DOMAIN` is a variable, and its public smoke report is no longer uploaded ([Security, public repositories](./wiki/security.md#public-repositories-logs-summaries-and-the-deployments-page)).
+- Public repositories: `release.yml` now passes the deploy secrets (the identifying values and `KUBECONFIG_B64`) to the called `deploy.yml` by name, which a called workflow needs to see an environment secret (`KUBECONFIG_B64` was not reaching it before); the hardening lint allows exactly that call. A step before the cluster login masks the project number inside a secret provider name, the project id inside a secret service account and each CIDR of a secret list; error lines of the `EDGE_API_HOST` check no longer print the value or a host; a preview's public URL reaches the deployments page only when `PREVIEW_DOMAIN` is a variable, and its public smoke report is uploaded only then ([Security, public repositories](./wiki/security.md#public-repositories-logs-summaries-and-the-deployments-page)).
 
 ## [4.0.0] — 2026-11-30
 
