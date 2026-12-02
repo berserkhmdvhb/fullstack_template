@@ -9,6 +9,15 @@ All notable changes to this project, following [Keep a Changelog](https://keepac
 <!-- Future changes accumulate here. When cutting a release, rename this heading to the
      version + date and open a fresh [Unreleased] above it (see wiki/releasing.md). -->
 
+### Added
+
+- Four optional per-environment deploy settings, set as GitHub environment variables, empty by default (the committed values decide, the render is byte-identical): `EDGE_MODE`, `TRUSTED_PROXY_CIDRS`, `TRUST_CF_CONNECTING_IP` and `SECRET_STORE_NAME`. The deploy and the live-drift render write them to one generated values file after `values.<env>.yaml`, and refuse a bad value by naming the variable, never the value ([Cloudflare Setup, 9.3](./wiki/cloudflare-setup.md#93-edge_domain-and-the-apps-settings), [Platform Setup](./wiki/platform-setup.md#variables-and-secrets)). Set the same values on each `drift-<env>` environment.
+- The identifying deploy values (`GCP_WIF_PROVIDER`, `GCP_DEPLOYER_SA`, `GCP_PROJECT_ID`, `GKE_CLUSTER`, `GKE_LOCATION`, `EDGE_DOMAIN`, `TRUSTED_PROXY_CIDRS`, `DRIFT_WIF_PROVIDER`, `DRIFT_SA`, `PREVIEW_DOMAIN`) can be environment secrets: the workflows read `secrets.NAME || vars.NAME`, so existing variables keep working ([Platform Setup](./wiki/platform-setup.md#secret-or-variable)).
+
+### Security
+
+- Public repositories: a step before the cluster login masks the project number inside a secret provider name and each CIDR of a secret list; error lines of the `EDGE_API_HOST` check no longer print the value or a host; a preview's public URL reaches the deployments page only when `PREVIEW_DOMAIN` is a variable, and its public smoke report is no longer uploaded ([Security, public repositories](./wiki/security.md#public-repositories-logs-summaries-and-the-deployments-page)).
+
 ## [4.0.0] — 2026-11-30
 
 ### Upgrading

@@ -178,7 +178,7 @@ def _table() -> dict[str, str]:
     out: dict[str, str] = {}
     for row in re.findall(r"^\|(.+)$", text, re.MULTILINE):
         cells = [c.strip() for c in row.split("|")]
-        if len(cells) >= MIN_TABLE_CELLS and cells[1] == "variable":
+        if len(cells) >= MIN_TABLE_CELLS and cells[1] in {"variable", "variable or secret"}:
             for name in re.findall(r"`([A-Z][A-Z0-9_]+)`", cells[0]):
                 out[name] = cells[2]
     return out

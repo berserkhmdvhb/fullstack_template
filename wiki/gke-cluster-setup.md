@@ -1085,7 +1085,7 @@ Both lines end with `yes no no no no`.
 
 #### 4. The GitHub environments and their variables
 
-Create the environments `drift-dev`, `drift-qa` and `drift-production` (**Settings → Environments → New environment**; the settings script doesn't, as with `preview`): **no required reviewers**, so the weekly run never waits, and deployment branches limited to `main`, the one ref the providers admit. Give each its own variables: the two below, `EDGE_DOMAIN` and, when the environment sets it, `EDGE_API_HOST`, copied from the environment it checks (the drift render refuses the placeholder host, and without `EDGE_API_HOST` it renders no `api` host, so it reports the host's route and `ALLOWED_HOSTS` as drift every week). The cluster variables (`GCP_PROJECT_ID`, `GKE_CLUSTER`, `GKE_LOCATION`) come from the repository. With the GitHub CLI:
+Create the environments `drift-dev`, `drift-qa` and `drift-production` (**Settings → Environments → New environment**; the settings script doesn't, as with `preview`): **no required reviewers**, so the weekly run never waits, and deployment branches limited to `main`, the one ref the providers admit. Give each its own variables: the two below (each may be an environment secret instead, [Platform Setup](./platform-setup.md#secret-or-variable)), `EDGE_DOMAIN` and, when the environment sets them, `EDGE_API_HOST`, `EDGE_MODE`, `TRUSTED_PROXY_CIDRS`, `TRUST_CF_CONNECTING_IP` and `SECRET_STORE_NAME`, copied from the environment it checks (a value that is a secret there cannot be read back: set it again as a secret on `drift-<env>`, and the render needs every one, or it reports the differences every week) (the drift render refuses the placeholder host, and without `EDGE_API_HOST` it renders no `api` host, so it reports the host's route and `ALLOWED_HOSTS` as drift every week). The cluster variables (`GCP_PROJECT_ID`, `GKE_CLUSTER`, `GKE_LOCATION`) come from the repository. With the GitHub CLI:
 
 ```bash
 for env in dev qa production; do
@@ -1143,7 +1143,7 @@ For the cluster, set these in GitHub, **per environment** (**Settings → Enviro
 - `GCP_DEPLOYER_SA`: `gh-deployer-<env>@<PROJECT_ID>.iam.gserviceaccount.com`, **different** in each;
 - `GCP_PROJECT_ID`, `GKE_CLUSTER` and `GKE_LOCATION`: set once as repository variables, and override per environment only if an environment uses another cluster, or another project ([2.4](#24-production-in-its-own-project): then `GCP_WIF_PROVIDER` and `GCP_DEPLOYER_SA` differ for that environment too).
 
-None of them is secret. To print the values from your terminal:
+None of them gives access by itself, so they can be variables. On a public repository, where the logs are public, make any of `GCP_WIF_PROVIDER`, `GCP_DEPLOYER_SA`, `GCP_PROJECT_ID`, `GKE_CLUSTER` and `GKE_LOCATION` an environment secret of the same name instead (`gh secret set NAME --env ENVIRONMENT`): the workflows read `secrets.NAME || vars.NAME` ([Platform Setup](./platform-setup.md#secret-or-variable)). To print the values from your terminal:
 
 ```bash
 source "${GKE_SETUP_ENV}"
@@ -1341,7 +1341,7 @@ for ns in "${SERVICE_NAME}-dev" "${SERVICE_NAME}-dev-db" "${SERVICE_NAME}-qa" "$
 done
 ```
 
-Then name the store in each environment's values: in `charts/your-service-name/values.dev.yaml`, `values.qa.yaml` and `values.production.yaml`, replace the placeholder `name: your-secret-store` under `secrets.externalSecret.secretStoreRef` with `secret-manager`. The deploy refuses the placeholder.
+Then name the store in each environment's values: in `charts/your-service-name/values.dev.yaml`, `values.qa.yaml` and `values.production.yaml`, replace the placeholder `name: your-secret-store` under `secrets.externalSecret.secretStoreRef` with `secret-manager`. The deploy refuses the placeholder. A public copy that commits no store name sets the environment variable `SECRET_STORE_NAME` to `secret-manager` instead (per environment, and on `drift-<env>`); empty, the committed value decides.
 
 **Check:**
 

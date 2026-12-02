@@ -700,6 +700,7 @@ gcloud container clusters describe "${CLUSTER}" --location="${ZONE}" --format='v
 ```
 
 - `TRUST_CF_CONNECTING_IP: "true"` only because `cloudflared` is the only way in.
+- The same four settings can come from GitHub environment variables instead of the committed values, so a public copy commits none of them: `EDGE_MODE` (`tunnel`), `TRUSTED_PROXY_CIDRS` (the range above), `TRUST_CF_CONNECTING_IP` (`true`) and `SECRET_STORE_NAME` ([GKE 14.3](./gke-cluster-setup.md#143-a-store-in-each-namespace)). Set them per environment, like `EDGE_DOMAIN` (`gh variable set EDGE_MODE --env dev --body tunnel -R "${GH_REPO}"`), and on `drift-<env>` too. Empty, the committed values decide, exactly as before. The deploy refuses a value that is not one of the forms (it names the variable, never the value), `TRUST_CF_CONNECTING_IP=true` without `EDGE_MODE=tunnel` and `TRUSTED_PROXY_CIDRS`, and a range with host bits or a `/0` ([`deploy-settings-lib.sh`](../scripts/ci/deploy-settings-lib.sh)). Committing the values stays the way for an adopter whose repository is private. `EDGE_DOMAIN` and `TRUSTED_PROXY_CIDRS` may be environment secrets instead of variables ([Platform Setup](./platform-setup.md#secret-or-variable)).
 - Set the `DEPLOY_URL` variable of each environment to `https://` and its host, so GitHub links the deployment ([Platform Setup](./platform-setup.md#variables-and-secrets)).
 - The dev, qa and production smoke tests run through a port-forward, so they need no Access token. Only previews do, because they test through the public URL (9.2).
 
