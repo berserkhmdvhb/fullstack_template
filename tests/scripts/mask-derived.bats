@@ -92,3 +92,21 @@ setup() {
   [ "$status" -eq 0 ]
   [ -z "$output" ]
 }
+
+@test "a python3 that fails fails the step instead of masking nothing" {
+  mkdir -p "$BATS_TEST_TMPDIR/badpy"
+  ln -s "$(command -v bash)" "$BATS_TEST_TMPDIR/badpy/bash"
+  printf '#!/bin/sh\nexit 3\n' > "$BATS_TEST_TMPDIR/badpy/python3"
+  chmod +x "$BATS_TEST_TMPDIR/badpy/python3"
+  TRUSTED_PROXY_CIDRS=10.0.0.0/8 PATH="$BATS_TEST_TMPDIR/badpy" run bash "$SCRIPT"
+  [ "$status" -ne 0 ]
+  [[ "$output" != *"10.0.0.0"* ]]
+}
+
+@test "the deployer account's project is skipped only when it equals the project id secret" {
+  GCP_PROJECT_ID=another-project GCP_DEPLOYER_SA="gh-deployer-dev@my-project-1.iam.gserviceaccount.com" run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [ "$output" = "::add-mask::my-project-1" ]
+  GCP_PROJECT_ID=my-project-1 GCP_DEPLOYER_SA="gh-deployer-dev@my-project-1.iam.gserviceaccount.com" run bash "$SCRIPT"
+  [ -z "$output" ]
+}

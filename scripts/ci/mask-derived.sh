@@ -6,7 +6,7 @@
 # CIDR of a list would show unmasked when a tool prints just that part. For the values that came from SECRETS
 # (the step's env sets each from a bare `secrets.X`, so it is empty when the value is a variable and this script
 # does nothing), print `::add-mask::` for the project number of GCP_WIF_PROVIDER and DRIFT_WIF_PROVIDER, for the
-# project id of GCP_DEPLOYER_SA and DRIFT_SA (only when GCP_PROJECT_ID is not itself a secret: it is masked then),
+# project id of GCP_DEPLOYER_SA and DRIFT_SA (unless it equals GCP_PROJECT_ID, which is masked as a whole then),
 # and for every item of TRUSTED_PROXY_CIDRS (items split on commas and on every line), as written and in network
 # form (a bare address gets its /32 or /128). An item that is not an IP network is skipped. Nothing shorter than
 # 5 characters is masked, since a short mask would hide every occurrence of itself in the logs.
@@ -20,21 +20,17 @@ for v in GCP_WIF_PROVIDER DRIFT_WIF_PROVIDER; do
     emit "${BASH_REMATCH[1]}"
   fi
 done
-if [[ -z "${GCP_PROJECT_ID:-}" ]]; then
-  for v in GCP_DEPLOYER_SA DRIFT_SA; do
-    if [[ "${!v:-}" =~ @([a-z][-a-z0-9.:]*[a-z0-9])\.iam\.gserviceaccount\.com ]]; then
-      emit "${BASH_REMATCH[1]}"
-    fi
-  done
-fi
+for v in GCP_DEPLOYER_SA DRIFT_SA; do
+  if [[ "${!v:-}" =~ @([a-z][-a-z0-9.:]*[a-z0-9])\.iam\.gserviceaccount\.com ]]; then
+    [[ "${BASH_REMATCH[1]}" == "${GCP_PROJECT_ID:-}" ]] || emit "${BASH_REMATCH[1]}"
+  fi
+done
 if [[ -n "${TRUSTED_PROXY_CIDRS:-}" ]]; then
   command -v python3 > /dev/null || {
     echo "::error::TRUSTED_PROXY_CIDRS cannot be masked: python3 is not installed here" >&2
     exit 1
   }
-  while IFS= read -r item; do
-    emit "$item"
-  done < <(python3 -I -c '
+  items="$(python3 -I -c '
 import ipaddress, os, re
 seen = set()
 for raw in re.split(r"[,\r\n]+", os.environ["TRUSTED_PROXY_CIDRS"]):
@@ -47,5 +43,8 @@ for raw in re.split(r"[,\r\n]+", os.environ["TRUSTED_PROXY_CIDRS"]):
         if item not in seen:
             seen.add(item)
             print(item)
-')
+')"
+  while IFS= read -r item; do
+    emit "$item"
+  done <<< "$items"
 fi

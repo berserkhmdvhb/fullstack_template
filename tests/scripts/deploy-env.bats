@@ -721,3 +721,18 @@ api_hosts() { jq -c .edge.hosts "$WORK_DIR/edge-hosts.json"; }
   STUB_TRUST_CF=true EDGE_MODE=gateway DEPLOY_ENV=preview PREVIEW_PR=5 run bash "$SCRIPT"
   [ "$status" -eq 0 ]
 }
+
+@test "deploy settings: every spelling the backend reads as true is caught, in any case" {
+  for v in 1 on t true y yes ON T True Y YES Yes; do
+    STUB_TRUST_CF="$v" EDGE_MODE=gateway run bash "$SCRIPT"
+    [ "$status" -eq 1 ] || { echo "spelling $v passed"; false; }
+    [[ "$output" == *"TRUST_CF_CONNECTING_IP"* ]]
+  done
+}
+
+@test "deploy settings: the false spellings and an empty value pass" {
+  for v in 0 off f false n no False OFF "" nonsense; do
+    STUB_TRUST_CF="$v" EDGE_MODE=gateway run bash "$SCRIPT"
+    [ "$status" -eq 0 ] || { echo "spelling '$v' refused"; false; }
+  done
+}
