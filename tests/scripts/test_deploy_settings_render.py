@@ -72,6 +72,13 @@ def test_one_setting_changes_only_its_own_field(tmp_path: Path, env: str) -> Non
     generated = _generate(tmp_path, {"SECRET_STORE_NAME": "store-env"})
     base = _render(tmp_path, env, None)
     changed = _render(tmp_path, env, generated)
-    assert "store-env" in changed
-    assert "store-env" not in base
-    assert [d["kind"] for d in _docs(changed)] == [d["kind"] for d in _docs(base)]
+    differing = [
+        (old, new)
+        for old, new in zip(base.splitlines(), changed.splitlines(), strict=True)
+        if old != new
+    ]
+    assert len(base.splitlines()) == len(changed.splitlines())
+    assert differing
+    for old, new in differing:
+        assert new.strip() == "name: store-env"
+        assert old.strip().startswith("name: ")

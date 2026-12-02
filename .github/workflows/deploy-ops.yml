@@ -68,6 +68,8 @@ jobs:
       - name: Mask values derived from secrets
         env:
           GCP_WIF_PROVIDER: ${{ secrets.GCP_WIF_PROVIDER }}
+          GCP_DEPLOYER_SA: ${{ secrets.GCP_DEPLOYER_SA }}
+          GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
         run: bash scripts/ci/mask-derived.sh
       - name: Check the environment
         run: |

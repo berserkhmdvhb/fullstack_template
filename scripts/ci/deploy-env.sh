@@ -148,6 +148,12 @@ jq -n --argjson m "$matrix" --argjson d "$DIGESTS" --arg tag "$IMAGE_TAG" '
 discovery_values=("${env_values[@]}" -f "$VALUES")
 release_values=("${discovery_values[@]}" --set guards.rejectPlaceholders=true)
 manifest="$(helm template "$RELEASE" "$CHART_DIR" "${discovery_values[@]}" --namespace "$NAMESPACE")" || fail "cannot render ${RELEASE} for ${DEPLOY_ENV}"
+# A mode other than tunnel with CF-Connecting-IP still trusted: whatever sets it (a committed value or
+# TRUST_CF_CONNECTING_IP), the render decides, so it is read from the render, not from the settings.
+if [[ -z "$PREVIEW_PR" && "$DEPLOY_ENV" != kind && -n "${EDGE_MODE:-}" && "$EDGE_MODE" != tunnel ]] &&
+  grep -Eq '^[[:space:]]*TRUST_CF_CONNECTING_IP:[[:space:]]*"?true"?[[:space:]]*$' <<<"$manifest"; then
+  fail "EDGE_MODE is not tunnel but the render still has TRUST_CF_CONNECTING_IP true; set TRUST_CF_CONNECTING_IP to false"
+fi
 # An image is used when a rendered container runs its repository, by tag or by digest (a values file
 # may already hold one, such as the placeholder), whatever the component label; its component is
 # checked when a Pod carries the id as label.

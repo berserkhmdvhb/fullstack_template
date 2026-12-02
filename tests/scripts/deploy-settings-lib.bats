@@ -41,7 +41,7 @@ run_lib() {
 
 @test "EDGE_MODE: only gateway, ingress or tunnel" {
   for m in gateway ingress tunnel; do EDGE_MODE=$m run_lib; [ "$status" -eq 0 ]; done
-  for v in Gateway "tunnel " nope "a b"; do
+  for v in Gateway "tunnel " nope "a b" zq; do
     EDGE_MODE="$v" run_lib
     [ "$status" -eq 1 ]
     [[ "$output" == *"EDGE_MODE"* ]]
@@ -50,11 +50,11 @@ run_lib() {
 }
 
 @test "TRUST_CF_CONNECTING_IP: only true or false; true needs tunnel and CIDRs" {
-  for v in TRUE yes 1 "false "; do
+  for v in TRUE yes 1 "false " zq; do
     TRUST_CF_CONNECTING_IP="$v" run_lib
     [ "$status" -eq 1 ]
     [[ "$output" == *"TRUST_CF_CONNECTING_IP"* ]]
-    [[ "$output" != *"'$v'"* ]]
+    [[ "$output" != *"$v"* ]]
   done
   TRUST_CF_CONNECTING_IP=true run_lib
   [ "$status" -eq 1 ]
@@ -80,13 +80,26 @@ run_lib() {
 }
 
 @test "TRUSTED_PROXY_CIDRS: host bits, garbage, the whole internet and empty lists are refused, the value never printed" {
-  for v in 10.1.2.3/8 "not-a-cidr" 0.0.0.0/0 ::/0 "10.0.0.0/8,0.0.0.0/0" "10.0.0.0/33" "," "  " "10.0.0.0/8;x" "10.0.0.0/8 10.1.0.0/16" "fd00::1/8"; do
+  for v in 10.1.2.3/8 "not-a-cidr" 0.0.0.0/0 ::/0 "10.0.0.0/8,0.0.0.0/0" "10.0.0.0/33" ",," "  " "10.0.0.0/8;x" "10.0.0.0/8 10.1.0.0/16" "fd00::1/8" "10.0.0.0/8, 10.1.2.3/8" "7.7.7.7/8 , x" "zq"; do
     TRUSTED_PROXY_CIDRS="$v" run_lib
     [ "$status" -eq 1 ]
     [[ "$output" == *"TRUSTED_PROXY_CIDRS"* ]]
-    [[ ${#v} -lt 6 || "$output" != *"${v// /}"* ]]
+    [[ "$output" != *"$v"* ]]
+    [[ "$output" != *"${v// /}"* || "$v" == "  " ]]
     [ ! -e "$OUT" ]
   done
+}
+
+@test "TRUSTED_PROXY_CIDRS: networks that together cover a whole address family are refused" {
+  for v in "0.0.0.0/1,128.0.0.0/1" "::/1,8000::/1" "0.0.0.0/1, 128.0.0.0/2 ,192.0.0.0/2" "10.0.0.0/8,0.0.0.0/1,128.0.0.0/1"; do
+    TRUSTED_PROXY_CIDRS="$v" run_lib
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"TRUSTED_PROXY_CIDRS"* ]]
+    [[ "$output" != *"$v"* && "$output" != *"${v// /}"* ]]
+    [ ! -e "$OUT" ]
+  done
+  TRUSTED_PROXY_CIDRS="0.0.0.0/1,::/1" run_lib
+  [ "$status" -eq 0 ]
 }
 
 @test "TRUSTED_PROXY_CIDRS: a bad value prints no Python traceback and no part of the value" {

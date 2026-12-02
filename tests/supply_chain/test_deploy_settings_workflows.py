@@ -192,7 +192,8 @@ def test_a_secret_preview_domain_keeps_the_url_off_the_public_deployments_page()
     env = _step(job, "deploy-env.sh")["env"]
     assert env["PREVIEW_URL_PUBLIC"] == "${{ secrets.PREVIEW_DOMAIN == '' }}"
     upload = next(s for s in job["steps"] if "upload-artifact" in str(s.get("uses")))
-    assert upload["with"]["path"] == "${{ runner.temp }}/smoke-preview.xml"
+    path = "${{ runner.temp }}/smoke-preview${{ secrets.PREVIEW_DOMAIN == '' && '*' || '' }}.xml"
+    assert upload["with"]["path"] == path
 
 
 DEPLOY_SECRETS = (
@@ -228,3 +229,57 @@ def test_every_deploy_job_reading_a_secret_declares_an_environment() -> None:
     for name, job in _jobs("deploy.yml").items():
         if "secrets." in str(job):
             assert job.get("environment"), name
+
+
+MASK_ENV = {
+    ("deploy.yml", "deploy-dev"): {
+        "GCP_WIF_PROVIDER",
+        "GCP_DEPLOYER_SA",
+        "GCP_PROJECT_ID",
+        "TRUSTED_PROXY_CIDRS",
+    },
+    ("deploy-ops.yml", "ops"): {"GCP_WIF_PROVIDER", "GCP_DEPLOYER_SA", "GCP_PROJECT_ID"},
+    (
+        "drift.yml",
+        "drift",
+    ): {
+        "GCP_WIF_PROVIDER",
+        "DRIFT_WIF_PROVIDER",
+        "DRIFT_SA",
+        "GCP_PROJECT_ID",
+        "TRUSTED_PROXY_CIDRS",
+    },
+}
+MASK_ENV[("deploy.yml", "deploy-qa")] = MASK_ENV[("deploy.yml", "deploy-dev")]
+MASK_ENV[("deploy.yml", "deploy-production")] = MASK_ENV[("deploy.yml", "deploy-dev")]
+
+
+@pytest.mark.parametrize(("file", "job"), sorted(MASK_ENV))
+def test_the_mask_step_reads_exactly_these_secrets(file: str, job: str) -> None:
+    steps = _jobs(file)[job]["steps"]
+    (mask,) = [s for s in steps if s.get("run") == MASK]
+    assert set(mask["env"]) == MASK_ENV[(file, job)]
+
+
+def test_the_drift_mask_step_is_gated_like_the_other_drift_steps() -> None:
+    steps = _jobs("drift.yml")["drift"]["steps"]
+    (mask,) = [s for s in steps if s.get("run") == MASK]
+    assert mask["if"] == "steps.gate.outputs.run == 'true'"
+
+
+def test_drift_yml_holds_a_bare_secret_only_in_its_mask_step() -> None:
+    steps = _jobs("drift.yml")["drift"]["steps"]
+    (mask,) = [s for s in steps if s.get("run") == MASK]
+    bare = re.findall(r": \$\{\{ secrets\.(\w+) \}\}\s*$", _read("drift.yml"), re.MULTILINE)
+    assert sorted(bare) == sorted(mask["env"])
+    assert set(bare) == MASK_ENV[("drift.yml", "drift")]
+
+
+def test_the_preview_jobs_that_log_in_mask_before_the_login() -> None:
+    for name in ("deploy", "cleanup", "sweep"):
+        steps = _jobs("preview.yml")[name]["steps"]
+        (mask,) = [s for s in steps if s.get("run") == MASK]
+        assert set(mask["env"]) == {"GCP_WIF_PROVIDER", "GCP_DEPLOYER_SA", "GCP_PROJECT_ID"}
+        assert steps.index(mask) < next(
+            i for i, s in enumerate(steps) if s.get("uses") == COMPOSITE
+        )

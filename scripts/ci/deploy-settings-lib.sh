@@ -10,7 +10,8 @@
 # Any other value is refused with an `::error::` line on stderr naming the variable, never its value
 # (these are identifying values and the logs of a public repository are public).
 # The CIDR rule is the backend's (settings.py): a bare address is a /32 or /128, host bits are refused;
-# A /0 network (0.0.0.0/0, ::/0) is refused here as well: it would trust every client.
+# A /0 network (0.0.0.0/0, ::/0), or networks that together cover a whole address family, are refused here
+# as well: they would trust every client.
 # deploy-env.sh calls this; drift-render.sh runs the deployed commit's deploy-env.sh, so both share it.
 
 deploy_settings_values() {
@@ -46,8 +47,12 @@ try:
     nets = [ipaddress.ip_network(i.strip()) for i in os.environ["CIDRS"].split(",") if i.strip()]
 except ValueError:
     sys.exit(1)
-if not nets or any(n.prefixlen == 0 for n in nets):
+if not nets:
     sys.exit(1)
+for version in (4, 6):
+    same = [n for n in nets if n.version == version]
+    if any(n.prefixlen == 0 for n in ipaddress.collapse_addresses(same)):
+        sys.exit(1)
 print(",".join(str(n) for n in nets))
 ' 2> /dev/null)" || normalized=""
   fi

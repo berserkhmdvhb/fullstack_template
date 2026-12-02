@@ -134,6 +134,8 @@ jobs:
         env:
           GCP_WIF_PROVIDER: ${{ secrets.GCP_WIF_PROVIDER }}
           DRIFT_WIF_PROVIDER: ${{ secrets.DRIFT_WIF_PROVIDER }}
+          DRIFT_SA: ${{ secrets.DRIFT_SA }}
+          GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
           TRUSTED_PROXY_CIDRS: ${{ secrets.TRUSTED_PROXY_CIDRS }}
         run: bash scripts/ci/mask-derived.sh
       - name: Install the pinned Helm and kubectl

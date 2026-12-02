@@ -31,6 +31,8 @@ case "$1" in
          c="${e%%=*}" i="${e#*=}"
          printf -- '---\nkind: Deployment\nmetadata:\n  name: svc-%s\n  labels:\n    app.kubernetes.io/name: '"${STUB_NAME-svc-chart}"'\n    app.kubernetes.io/instance: %s\n    app.kubernetes.io/component: %s\nspec:\n  template:\n    spec:\n      containers:\n        - name: %s\n          image: ghcr.io/o/r/%s%s\n' "$c" "$rel" "$c" "$c" "$i" "$ref"
        done
+       # STUB_TRUST_CF: a ConfigMap whose TRUST_CF_CONNECTING_IP is that value, as the committed values render it.
+       [[ -z "${STUB_TRUST_CF-}" ]] || printf -- '---\nkind: ConfigMap\nmetadata:\n  name: svc-config\ndata:\n  TRUST_CF_CONNECTING_IP: "%s"\n' "$STUB_TRUST_CF"
        # STUB_EXTRA_NAME: one more Deployment of this release under another app.kubernetes.io/name.
        [[ -z "${STUB_EXTRA_NAME-}" ]] || printf -- '---\nkind: Deployment\nmetadata:\n  name: svc-extra\n  labels:\n    app.kubernetes.io/name: %s\n    app.kubernetes.io/instance: %s\n' "$STUB_EXTRA_NAME" "$rel" ;;
 esac
@@ -694,4 +696,28 @@ api_hosts() { jq -c .edge.hosts "$WORK_DIR/edge-hosts.json"; }
   EDGE_MODE=tunnel SECRET_STORE_NAME=store-dev TRUSTED_PROXY_CIDRS=bad DEPLOY_ENV=preview PREVIEW_PR=5 run bash "$SCRIPT"
   [ "$status" -eq 0 ]
   [ ! -e "$WORK_DIR/deploy-settings.json" ]
+}
+
+@test "deploy settings: EDGE_MODE other than tunnel is refused while the render still trusts CF-Connecting-IP" {
+  for m in gateway ingress; do
+    STUB_TRUST_CF=true EDGE_MODE=$m run bash "$SCRIPT"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"TRUST_CF_CONNECTING_IP"* && "$output" == *"EDGE_MODE"* ]]
+  done
+  run grep -q "^helm upgrade" "$LOG"
+  [ "$status" -ne 0 ]
+}
+
+@test "deploy settings: that check reads the render, so tunnel, an unset mode and a false value pass" {
+  STUB_TRUST_CF=true EDGE_MODE=tunnel run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  STUB_TRUST_CF=true run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  STUB_TRUST_CF=false EDGE_MODE=gateway run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+}
+
+@test "deploy settings: a preview is not checked for it" {
+  STUB_TRUST_CF=true EDGE_MODE=gateway DEPLOY_ENV=preview PREVIEW_PR=5 run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
 }

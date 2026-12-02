@@ -112,6 +112,12 @@ jobs:
         run: |
           scripts/tools.sh install helm4 kubectl
           echo "$PWD/.tools/bin" >> "$GITHUB_PATH"
+      - name: Mask values derived from secrets
+        env:
+          GCP_WIF_PROVIDER: ${{ secrets.GCP_WIF_PROVIDER }}
+          GCP_DEPLOYER_SA: ${{ secrets.GCP_DEPLOYER_SA }}
+          GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+        run: bash scripts/ci/mask-derived.sh
       - uses: ./.github/actions/cluster-access
         with:
           mode: ${{ vars.DEPLOY_MODE || 'gke' }}
@@ -143,7 +149,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: smoke-preview-pr-${{ github.event.pull_request.number }}
-          path: ${{ runner.temp }}/smoke-preview.xml
+          path: ${{ runner.temp }}/smoke-preview${{ secrets.PREVIEW_DOMAIN == '' && '*' || '' }}.xml
           if-no-files-found: ignore
           retention-days: 7
       - name: Remove the kubeconfig
@@ -201,6 +207,12 @@ jobs:
         run: |
           scripts/tools.sh install helm4 kubectl
           echo "$PWD/.tools/bin" >> "$GITHUB_PATH"
+      - name: Mask values derived from secrets
+        env:
+          GCP_WIF_PROVIDER: ${{ secrets.GCP_WIF_PROVIDER }}
+          GCP_DEPLOYER_SA: ${{ secrets.GCP_DEPLOYER_SA }}
+          GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+        run: bash scripts/ci/mask-derived.sh
       - uses: ./.github/actions/cluster-access
         with:
           mode: ${{ vars.DEPLOY_MODE || 'gke' }}
@@ -265,6 +277,12 @@ jobs:
         run: |
           scripts/tools.sh install helm4 kubectl
           echo "$PWD/.tools/bin" >> "$GITHUB_PATH"
+      - name: Mask values derived from secrets
+        env:
+          GCP_WIF_PROVIDER: ${{ secrets.GCP_WIF_PROVIDER }}
+          GCP_DEPLOYER_SA: ${{ secrets.GCP_DEPLOYER_SA }}
+          GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+        run: bash scripts/ci/mask-derived.sh
       - uses: ./.github/actions/cluster-access
         with:
           mode: ${{ vars.DEPLOY_MODE || 'gke' }}

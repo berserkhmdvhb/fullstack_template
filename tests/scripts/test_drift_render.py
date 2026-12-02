@@ -214,3 +214,21 @@ def test_a_bad_setting_fails_the_drift_render_without_printing_it(tmp_path: Path
     assert "TRUSTED_PROXY_CIDRS" in done.stderr
     assert "203.0.113" not in done.stdout + done.stderr
     assert not (tmp_path / "render.yaml").exists()
+
+
+def test_a_mode_other_than_tunnel_is_refused_while_the_render_trusts_cf_connecting_ip(
+    tmp_path: Path,
+) -> None:
+    repo, sha = _deployed(tmp_path)
+    values = repo / "charts" / "your-service-name" / "values.dev.yaml"
+    committed = {"config": {"TRUST_CF_CONNECTING_IP": "true", "TRUSTED_PROXY_CIDRS": "10.8.0.0/14"}}
+    values.write_text(yaml.safe_dump(_merge(yaml.safe_load(values.read_text()), committed)))
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "trusting")
+    sha = _git(repo, "rev-parse", "HEAD")
+    done = _run(tmp_path, repo, sha, EDGE_MODE="gateway")
+    assert done.returncode == 1
+    assert "TRUST_CF_CONNECTING_IP" in done.stderr
+    assert not (tmp_path / "render.yaml").exists()
+    ok = _run(tmp_path, repo, sha, EDGE_MODE="gateway", TRUST_CF_CONNECTING_IP="false")
+    assert ok.returncode == 0, ok.stdout + ok.stderr
