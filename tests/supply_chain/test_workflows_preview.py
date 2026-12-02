@@ -153,7 +153,7 @@ def test_the_deploy_is_deploy_env_sh_with_the_digests_dev_runs() -> None:
     step = _step("deploy", "Deploy, verify and smoke test")
     assert step["id"] == "deploy"
     assert step["run"] == "bash scripts/ci/deploy-env.sh"
-    assert step["env"]["PREVIEW_DOMAIN"] == "${{ vars.PREVIEW_DOMAIN }}"
+    assert step["env"]["PREVIEW_DOMAIN"] == "${{ secrets.PREVIEW_DOMAIN || vars.PREVIEW_DOMAIN }}"
     assert step["env"]["EDGE_API_HOST"] == "${{ vars.EDGE_API_HOST }}"
     # The digests come from dev's deployment record (release.yml's artifact), never a PR build.
     run = _step("digests", "Read the digests dev runs")["run"]

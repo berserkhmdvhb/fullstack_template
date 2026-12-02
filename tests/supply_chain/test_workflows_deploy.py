@@ -288,8 +288,10 @@ def test_gke_mode_uses_the_per_environment_service_account_and_the_dns_endpoint(
     for name in (*DEPLOY_JOBS, "ops"):
         job = _jobs().get(name) or _ops()["jobs"][name]
         use = next(s for s in job["steps"] if s.get("uses") == COMPOSITE)
-        assert use["with"]["wif_provider"] == "${{ vars.GCP_WIF_PROVIDER }}"
-        assert use["with"]["service_account"] == "${{ vars.GCP_DEPLOYER_SA }}"
+        wif = "${{ secrets.GCP_WIF_PROVIDER || vars.GCP_WIF_PROVIDER }}"
+        sa = "${{ secrets.GCP_DEPLOYER_SA || vars.GCP_DEPLOYER_SA }}"
+        assert use["with"]["wif_provider"] == wif
+        assert use["with"]["service_account"] == sa
         assert use["with"]["mode"] == "${{ vars.DEPLOY_MODE || 'gke' }}"
         for key in ("cluster_name", "location", "project_id"):
             assert "vars." in use["with"][key]
@@ -325,7 +327,7 @@ def test_the_kubeconfig_secret_reaches_only_a_with_and_is_removed_afterwards() -
 def test_each_deploy_step_passes_the_edge_domain_and_the_api_host_variables() -> None:
     for name in DEPLOY_JOBS:
         (step,) = [s for s in _jobs()[name]["steps"] if "deploy-env.sh" in s.get("run", "")]
-        assert step["env"]["EDGE_DOMAIN"] == "${{ vars.EDGE_DOMAIN }}", name
+        assert step["env"]["EDGE_DOMAIN"] == "${{ secrets.EDGE_DOMAIN || vars.EDGE_DOMAIN }}", name
         assert step["env"]["EDGE_API_HOST"] == "${{ vars.EDGE_API_HOST }}", name
 
 

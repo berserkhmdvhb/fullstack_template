@@ -65,6 +65,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Mask values derived from secrets
+        env:
+          GCP_WIF_PROVIDER: ${{ secrets.GCP_WIF_PROVIDER }}
+        run: bash scripts/ci/mask-derived.sh
       - name: Check the environment
         run: |
           case "${DEPLOY_ENV}" in dev|qa|production) ;; *) echo "::error::unknown environment"; exit 1 ;; esac
@@ -89,11 +93,11 @@ jobs:
       - uses: ./.github/actions/cluster-access
         with:
           mode: ${{ vars.DEPLOY_MODE || 'gke' }}
-          wif_provider: ${{ vars.GCP_WIF_PROVIDER }}
-          service_account: ${{ vars.GCP_DEPLOYER_SA }}
-          project_id: ${{ vars.GCP_PROJECT_ID }}
-          cluster_name: ${{ vars.GKE_CLUSTER }}
-          location: ${{ vars.GKE_LOCATION }}
+          wif_provider: ${{ secrets.GCP_WIF_PROVIDER || vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_DEPLOYER_SA || vars.GCP_DEPLOYER_SA }}
+          project_id: ${{ secrets.GCP_PROJECT_ID || vars.GCP_PROJECT_ID }}
+          cluster_name: ${{ secrets.GKE_CLUSTER || vars.GKE_CLUSTER }}
+          location: ${{ secrets.GKE_LOCATION || vars.GKE_LOCATION }}
           kubeconfig_b64: ${{ secrets.KUBECONFIG_B64 }}
       # Read-only: proves the login, the cluster address and what the deployer may do in the namespace.
       - name: Check cluster access

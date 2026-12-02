@@ -7,7 +7,11 @@ name: Deploy
 # notice says the deploys were skipped.
 # Per environment variables (set on the GitHub Environment): DEPLOY_MODE (gke or kubeconfig, default gke),
 # GCP_WIF_PROVIDER, GCP_DEPLOYER_SA, GCP_PROJECT_ID, GKE_CLUSTER, GKE_LOCATION, DEPLOY_URL (the URL
-# the environment's deployment record links; optional), and the secret KUBECONFIG_B64.
+# the environment's deployment record links; optional, public), and the secret KUBECONFIG_B64. The identifying
+# ones (GCP_WIF_PROVIDER, GCP_DEPLOYER_SA, GCP_PROJECT_ID, GKE_CLUSTER, GKE_LOCATION, EDGE_DOMAIN,
+# TRUSTED_PROXY_CIDRS) may be environment secrets instead: each is read as secrets.X || vars.X, so a public
+# repository's logs need not show them (wiki/platform-setup.md). Optional settings, empty by default:
+# EDGE_MODE, TRUSTED_PROXY_CIDRS, TRUST_CF_CONNECTING_IP, SECRET_STORE_NAME (scripts/ci/deploy-settings-lib.sh).
 # Repository variables: DEPLOY_ENABLED, DEPLOY_ENVS (comma list without spaces, e.g. dev,qa,production;
 # unset means all), SERVICE_NAME (the Helm release name, default is the chart name), HELM_TIMEOUT (default 5m).
 on:
@@ -121,6 +125,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Mask values derived from secrets
+        env:
+          GCP_WIF_PROVIDER: ${{ secrets.GCP_WIF_PROVIDER }}
+          TRUSTED_PROXY_CIDRS: ${{ secrets.TRUSTED_PROXY_CIDRS }}
+        run: bash scripts/ci/mask-derived.sh
       - name: Install the pinned Helm and kubectl
         run: |
           scripts/tools.sh install helm4 kubectl
@@ -128,11 +137,11 @@ jobs:
       - uses: ./.github/actions/cluster-access
         with:
           mode: ${{ vars.DEPLOY_MODE || 'gke' }}
-          wif_provider: ${{ vars.GCP_WIF_PROVIDER }}
-          service_account: ${{ vars.GCP_DEPLOYER_SA }}
-          project_id: ${{ vars.GCP_PROJECT_ID }}
-          cluster_name: ${{ vars.GKE_CLUSTER }}
-          location: ${{ vars.GKE_LOCATION }}
+          wif_provider: ${{ secrets.GCP_WIF_PROVIDER || vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_DEPLOYER_SA || vars.GCP_DEPLOYER_SA }}
+          project_id: ${{ secrets.GCP_PROJECT_ID || vars.GCP_PROJECT_ID }}
+          cluster_name: ${{ secrets.GKE_CLUSTER || vars.GKE_CLUSTER }}
+          location: ${{ secrets.GKE_LOCATION || vars.GKE_LOCATION }}
           kubeconfig_b64: ${{ secrets.KUBECONFIG_B64 }}
       # container_matrix.py imports PyYAML; these jobs have no setup-python, so a hashed venv supplies it.
       - name: Install PyYAML for the matrix helper
@@ -143,8 +152,12 @@ jobs:
       - name: Deploy, verify and smoke test
         env:
           MATRIX_CMD: ${{ runner.temp }}/pyyaml/bin/python ${{ github.workspace }}/.github/scripts/container_matrix.py
-          EDGE_DOMAIN: ${{ vars.EDGE_DOMAIN }}
+          EDGE_DOMAIN: ${{ secrets.EDGE_DOMAIN || vars.EDGE_DOMAIN }}
           EDGE_API_HOST: ${{ vars.EDGE_API_HOST }}
+          EDGE_MODE: ${{ vars.EDGE_MODE }}
+          TRUSTED_PROXY_CIDRS: ${{ secrets.TRUSTED_PROXY_CIDRS || vars.TRUSTED_PROXY_CIDRS }}
+          TRUST_CF_CONNECTING_IP: ${{ vars.TRUST_CF_CONNECTING_IP }}
+          SECRET_STORE_NAME: ${{ vars.SECRET_STORE_NAME }}
         run: bash scripts/ci/deploy-env.sh
       - name: Upload the smoke report
         if: always()
@@ -183,6 +196,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Mask values derived from secrets
+        env:
+          GCP_WIF_PROVIDER: ${{ secrets.GCP_WIF_PROVIDER }}
+          TRUSTED_PROXY_CIDRS: ${{ secrets.TRUSTED_PROXY_CIDRS }}
+        run: bash scripts/ci/mask-derived.sh
       - name: Install the pinned Helm and kubectl
         run: |
           scripts/tools.sh install helm4 kubectl
@@ -190,11 +208,11 @@ jobs:
       - uses: ./.github/actions/cluster-access
         with:
           mode: ${{ vars.DEPLOY_MODE || 'gke' }}
-          wif_provider: ${{ vars.GCP_WIF_PROVIDER }}
-          service_account: ${{ vars.GCP_DEPLOYER_SA }}
-          project_id: ${{ vars.GCP_PROJECT_ID }}
-          cluster_name: ${{ vars.GKE_CLUSTER }}
-          location: ${{ vars.GKE_LOCATION }}
+          wif_provider: ${{ secrets.GCP_WIF_PROVIDER || vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_DEPLOYER_SA || vars.GCP_DEPLOYER_SA }}
+          project_id: ${{ secrets.GCP_PROJECT_ID || vars.GCP_PROJECT_ID }}
+          cluster_name: ${{ secrets.GKE_CLUSTER || vars.GKE_CLUSTER }}
+          location: ${{ secrets.GKE_LOCATION || vars.GKE_LOCATION }}
           kubeconfig_b64: ${{ secrets.KUBECONFIG_B64 }}
       # container_matrix.py imports PyYAML; these jobs have no setup-python, so a hashed venv supplies it.
       - name: Install PyYAML for the matrix helper
@@ -205,8 +223,12 @@ jobs:
       - name: Deploy, verify and smoke test
         env:
           MATRIX_CMD: ${{ runner.temp }}/pyyaml/bin/python ${{ github.workspace }}/.github/scripts/container_matrix.py
-          EDGE_DOMAIN: ${{ vars.EDGE_DOMAIN }}
+          EDGE_DOMAIN: ${{ secrets.EDGE_DOMAIN || vars.EDGE_DOMAIN }}
           EDGE_API_HOST: ${{ vars.EDGE_API_HOST }}
+          EDGE_MODE: ${{ vars.EDGE_MODE }}
+          TRUSTED_PROXY_CIDRS: ${{ secrets.TRUSTED_PROXY_CIDRS || vars.TRUSTED_PROXY_CIDRS }}
+          TRUST_CF_CONNECTING_IP: ${{ vars.TRUST_CF_CONNECTING_IP }}
+          SECRET_STORE_NAME: ${{ vars.SECRET_STORE_NAME }}
         run: bash scripts/ci/deploy-env.sh
       - name: Upload the smoke report
         if: always()
@@ -245,6 +267,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Mask values derived from secrets
+        env:
+          GCP_WIF_PROVIDER: ${{ secrets.GCP_WIF_PROVIDER }}
+          TRUSTED_PROXY_CIDRS: ${{ secrets.TRUSTED_PROXY_CIDRS }}
+        run: bash scripts/ci/mask-derived.sh
       - name: Install the pinned Helm and kubectl
         run: |
           scripts/tools.sh install helm4 kubectl
@@ -252,11 +279,11 @@ jobs:
       - uses: ./.github/actions/cluster-access
         with:
           mode: ${{ vars.DEPLOY_MODE || 'gke' }}
-          wif_provider: ${{ vars.GCP_WIF_PROVIDER }}
-          service_account: ${{ vars.GCP_DEPLOYER_SA }}
-          project_id: ${{ vars.GCP_PROJECT_ID }}
-          cluster_name: ${{ vars.GKE_CLUSTER }}
-          location: ${{ vars.GKE_LOCATION }}
+          wif_provider: ${{ secrets.GCP_WIF_PROVIDER || vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_DEPLOYER_SA || vars.GCP_DEPLOYER_SA }}
+          project_id: ${{ secrets.GCP_PROJECT_ID || vars.GCP_PROJECT_ID }}
+          cluster_name: ${{ secrets.GKE_CLUSTER || vars.GKE_CLUSTER }}
+          location: ${{ secrets.GKE_LOCATION || vars.GKE_LOCATION }}
           kubeconfig_b64: ${{ secrets.KUBECONFIG_B64 }}
       # container_matrix.py imports PyYAML; these jobs have no setup-python, so a hashed venv supplies it.
       - name: Install PyYAML for the matrix helper
@@ -267,8 +294,12 @@ jobs:
       - name: Deploy, verify and smoke test
         env:
           MATRIX_CMD: ${{ runner.temp }}/pyyaml/bin/python ${{ github.workspace }}/.github/scripts/container_matrix.py
-          EDGE_DOMAIN: ${{ vars.EDGE_DOMAIN }}
+          EDGE_DOMAIN: ${{ secrets.EDGE_DOMAIN || vars.EDGE_DOMAIN }}
           EDGE_API_HOST: ${{ vars.EDGE_API_HOST }}
+          EDGE_MODE: ${{ vars.EDGE_MODE }}
+          TRUSTED_PROXY_CIDRS: ${{ secrets.TRUSTED_PROXY_CIDRS || vars.TRUSTED_PROXY_CIDRS }}
+          TRUST_CF_CONNECTING_IP: ${{ vars.TRUST_CF_CONNECTING_IP }}
+          SECRET_STORE_NAME: ${{ vars.SECRET_STORE_NAME }}
         run: bash scripts/ci/deploy-env.sh
       - name: Upload the smoke report
         if: always()

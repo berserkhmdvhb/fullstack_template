@@ -119,8 +119,11 @@ def test_only_the_drift_job_logs_in_and_only_with_its_own_identity() -> None:
     access = _step("drift", "Connect to the cluster")
     assert access["uses"] == "./.github/actions/cluster-access"
     assert access["with"]["mode"] == "gke"
-    assert access["with"]["wif_provider"] == "${{ vars.DRIFT_WIF_PROVIDER }}"
-    assert access["with"]["service_account"] == "${{ vars.DRIFT_SA }}"
+    assert (
+        access["with"]["wif_provider"]
+        == "${{ secrets.DRIFT_WIF_PROVIDER || vars.DRIFT_WIF_PROVIDER }}"
+    )
+    assert access["with"]["service_account"] == "${{ secrets.DRIFT_SA || vars.DRIFT_SA }}"
     assert "DEPLOYER" not in str(_jobs()["drift"])
     assert "kubeconfig_b64" not in access["with"]
 
@@ -212,7 +215,13 @@ def test_no_expression_or_secret_reaches_a_run_script() -> None:
         for step in job["steps"]:
             assert "${{" not in step.get("run", ""), (name, step.get("name"))
     text = (WORKFLOWS / FILE).read_text(encoding="utf-8")
-    assert "secrets." not in text
+    # The only secrets are the identifying values, each with its variable as the fallback, and the
+    # bare ones the derived-value mask step reads (test_deploy_settings_workflows.py).
+    for line in text.splitlines():
+        if "secrets." in line:
+            assert re.search(
+                r"secrets\.(\w+) \|\| vars\.\1 \}\}|: \$\{\{ secrets\.\w+ \}\}$", line
+            ), line
     for line in text.splitlines():
         if "github.token" in line:
             assert re.match(r"^\s+[A-Z_]+: \$\{\{ github\.token \}\}$", line), line
@@ -227,5 +236,5 @@ def test_every_action_is_pinned_and_no_checkout_keeps_credentials() -> None:
 
 def test_the_render_step_passes_the_edge_domain_and_the_api_host() -> None:
     env = _step("drift", "Render the deployed commit")["env"]
-    assert env["EDGE_DOMAIN"] == "${{ vars.EDGE_DOMAIN }}"
+    assert env["EDGE_DOMAIN"] == "${{ secrets.EDGE_DOMAIN || vars.EDGE_DOMAIN }}"
     assert env["EDGE_API_HOST"] == "${{ vars.EDGE_API_HOST }}"
