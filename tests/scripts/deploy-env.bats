@@ -655,12 +655,12 @@ api_hosts() { jq -c .edge.hosts "$WORK_DIR/edge-hosts.json"; }
 }
 
 @test "preview with PREVIEW_DOMAIN but without PREVIEW_URL_PUBLIC (a secret domain): no URL output" {
-  export GITHUB_OUTPUT="$BATS_TEST_TMPDIR/out"
-  : > "$GITHUB_OUTPUT"
-  DEPLOY_ENV=preview PREVIEW_PR=7 PREVIEW_DOMAIN=preview.example.org \
+  out="$BATS_TEST_TMPDIR/out-private"
+  : > "$out"
+  GITHUB_OUTPUT="$out" DEPLOY_ENV=preview PREVIEW_PR=7 PREVIEW_DOMAIN=preview.example.org \
     CF_ACCESS_CLIENT_ID=id-123.access CF_ACCESS_CLIENT_SECRET=s3cr3t-value run bash "$SCRIPT"
   [ "$status" -eq 0 ]
-  [ ! -s "$GITHUB_OUTPUT" ]
+  [ ! -s "$out" ]
 }
 
 @test "deploy settings: none set, the upgrade's values files are exactly as before" {
