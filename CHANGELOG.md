@@ -15,7 +15,7 @@ All notable changes to this project, following [Keep a Changelog](https://keepac
 
 ### Fixed
 
-- **DNS egress now reaches NodeLocal DNSCache as well as kube-dns.** On a cluster that runs `node-local-dns`, the Pods' resolver points at it, and the network policies allowed only `k8s-app: kube-dns`: lookups timed out and the Cloudflare connector never became ready. The default DNS peer in the chart's egress policies and in `deploy/cloudflared/networkpolicy.yaml` is now `k8s-app` in (`kube-dns`, `node-local-dns`) in `kube-system`; a `networkPolicy.dns.podSelector` you set replaces it as before.
+- **DNS egress now reaches NodeLocal DNSCache as well as kube-dns.** On a cluster that runs NodeLocal DNSCache, the `node-local-dns` Pod answers lookups sent to the kube-dns Service address, and the network policies allowed only `k8s-app: kube-dns`: lookups timed out and the Cloudflare connector never became ready. The default DNS peer in the chart's egress policies and in `deploy/cloudflared/networkpolicy.yaml` is now `k8s-app` in (`kube-dns`, `node-local-dns`) in `kube-system`; a `networkPolicy.dns.podSelector` you set replaces it as before.
 
 ## [4.0.0] — 2026-11-30
 
