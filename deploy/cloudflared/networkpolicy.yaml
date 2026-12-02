@@ -12,9 +12,10 @@ spec:
   policyTypes: [Ingress, Egress]
   ingress: []
   egress:
+    # kube-dns and NodeLocal DNSCache: where the Pod's resolver points depends on the cluster.
     - to:
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
-          podSelector: {matchLabels: {k8s-app: kube-dns}}
+          podSelector: {matchExpressions: [{key: k8s-app, operator: In, values: [kube-dns, node-local-dns]}]}
       ports:
         - {protocol: UDP, port: 53}
         - {protocol: TCP, port: 53}

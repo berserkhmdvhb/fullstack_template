@@ -618,7 +618,7 @@ give the Gateway a namespace or list its Pods in `extraPeers` with a `podSelecto
 | `monitoringPodSelector` Pods in the `monitoringNamespaceSelector` namespace (`networkPolicy`) | backend, `config.METRICS_PORT` only (never the API port) | only with a scrape target (`monitoring.scrapeAnnotations`, on by default, or `monitoring.serviceMonitor`); empty selectors follow `monitoring.flavour`: `app.kubernetes.io/name: prometheus` in `monitoring` (prometheus-operator), `app.kubernetes.io/name: collector` in `gmp-system` (gmp); `monitoringNamespaceSelector: null` removes the rule |
 | `networkPolicy.monitoringExtraPeers` (peers, for example a node range) | backend, `config.METRICS_PORT` only | when set, with a scrape target; never the API port |
 | backend, migration Job | PostgreSQL :5432 (or `externalDatabase.egressCIDR`) | always |
-| every egress policy | kube-dns :53 (`networkPolicy.dns`; empty: `k8s-app: kube-dns` in `kube-system`; plus optional `ipBlocks` such as NodeLocal DNSCache) | always |
+| every egress policy | kube-dns and NodeLocal DNSCache :53 (`networkPolicy.dns`; empty: `k8s-app` in (`kube-dns`, `node-local-dns`) in `kube-system`; a set `podSelector` replaces both; plus optional `ipBlocks`) | always |
 
 With the WAF on, the frontend's `BACKEND_URL` is the WAF Service too, so the same-origin `/api/v1`
 proxy and server-side calls pass the WAF. A set selector replaces its default; it is not merged

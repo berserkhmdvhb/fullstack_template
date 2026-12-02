@@ -176,8 +176,12 @@ golden render, WAF off:
                 matchLabels:
                   kubernetes.io/metadata.name: kube-system
               podSelector:
-                matchLabels:
-                  k8s-app: kube-dns
+                matchExpressions:
+                  - key: k8s-app
+                    operator: In
+                    values:
+                      - kube-dns
+                      - node-local-dns
       podSelector:
         matchLabels:
           app.kubernetes.io/component: backend
@@ -218,8 +222,12 @@ golden render, WAF off:
                 matchLabels:
                   kubernetes.io/metadata.name: kube-system
               podSelector:
-                matchLabels:
-                  k8s-app: kube-dns
+                matchExpressions:
+                  - key: k8s-app
+                    operator: In
+                    values:
+                      - kube-dns
+                      - node-local-dns
       podSelector:
         matchLabels:
           app.kubernetes.io/component: migration
@@ -257,8 +265,12 @@ golden render, WAF off:
                 matchLabels:
                   kubernetes.io/metadata.name: kube-system
               podSelector:
-                matchLabels:
-                  k8s-app: kube-dns
+                matchExpressions:
+                  - key: k8s-app
+                    operator: In
+                    values:
+                      - kube-dns
+                      - node-local-dns
       podSelector:
         matchLabels:
           app.kubernetes.io/component: frontend
@@ -432,8 +444,12 @@ golden render, WAF on:
                 matchLabels:
                   kubernetes.io/metadata.name: kube-system
               podSelector:
-                matchLabels:
-                  k8s-app: kube-dns
+                matchExpressions:
+                  - key: k8s-app
+                    operator: In
+                    values:
+                      - kube-dns
+                      - node-local-dns
       ingress:
         - from:
             - podSelector:
@@ -490,8 +506,12 @@ golden render, WAF on:
                 matchLabels:
                   kubernetes.io/metadata.name: kube-system
               podSelector:
-                matchLabels:
-                  k8s-app: kube-dns
+                matchExpressions:
+                  - key: k8s-app
+                    operator: In
+                    values:
+                      - kube-dns
+                      - node-local-dns
       podSelector:
         matchLabels:
           app.kubernetes.io/component: backend
@@ -532,8 +552,12 @@ golden render, WAF on:
                 matchLabels:
                   kubernetes.io/metadata.name: kube-system
               podSelector:
-                matchLabels:
-                  k8s-app: kube-dns
+                matchExpressions:
+                  - key: k8s-app
+                    operator: In
+                    values:
+                      - kube-dns
+                      - node-local-dns
       podSelector:
         matchLabels:
           app.kubernetes.io/component: migration
@@ -571,8 +595,12 @@ golden render, WAF on:
                 matchLabels:
                   kubernetes.io/metadata.name: kube-system
               podSelector:
-                matchLabels:
-                  k8s-app: kube-dns
+                matchExpressions:
+                  - key: k8s-app
+                    operator: In
+                    values:
+                      - kube-dns
+                      - node-local-dns
       podSelector:
         matchLabels:
           app.kubernetes.io/component: frontend

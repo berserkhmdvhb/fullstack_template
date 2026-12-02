@@ -370,7 +370,7 @@
       "additionalProperties": false,
       "properties": {
         "dns": {
-          "description": "DNS egress peer: kube-dns by default, plus optional resolver ipBlocks (NodeLocal DNSCache).",
+          "description": "DNS egress peer: kube-dns and node-local-dns in kube-system by default (a set podSelector replaces both), plus optional resolver ipBlocks.",
           "type": "object",
           "additionalProperties": false,
           "properties": {

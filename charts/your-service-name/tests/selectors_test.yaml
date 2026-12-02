@@ -5,14 +5,14 @@ release:
 templates:
   - network-policy.yaml
 tests:
-  - it: empty selectors mean kube-dns in kube-system
+  - it: empty selectors mean kube-dns and node-local-dns in kube-system
     documentSelector: {path: metadata.name, value: svc-your-service-name-allow-frontend-to-backend}
     asserts:
       - equal:
           path: 'spec.egress[1].to'
           value:
             - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
-              podSelector: {matchLabels: {k8s-app: kube-dns}}
+              podSelector: {matchExpressions: [{key: k8s-app, operator: In, values: [kube-dns, node-local-dns]}]}
   - it: a DNS override with different keys renders only those keys
     set:
       networkPolicy:

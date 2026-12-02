@@ -240,8 +240,8 @@ limits:
 {{- end -}}
 
 {{/*
-   The one DNS egress rule: kube-dns (networkPolicy.dns selectors; an empty one means kube-dns in
-   kube-system, a set one replaces that) plus optional resolver ipBlocks.
+   The one DNS egress rule: kube-dns and NodeLocal DNSCache (networkPolicy.dns selectors; an empty
+   one means k8s-app in (kube-dns, node-local-dns) in kube-system, a set one replaces that) plus optional resolver ipBlocks.
    Emits a list item at column 0; every egress policy includes it with `| nindent 4`.
 */}}
 {{- define "chart.dnsEgress" -}}
@@ -251,8 +251,15 @@ limits:
         matchLabels:
 {{- toYaml ($dns.namespaceSelector | default (dict "kubernetes.io/metadata.name" "kube-system")) | nindent 10 }}
       podSelector:
+{{- if $dns.podSelector }}
         matchLabels:
-{{- toYaml ($dns.podSelector | default (dict "k8s-app" "kube-dns")) | nindent 10 }}
+{{- toYaml $dns.podSelector | nindent 10 }}
+{{- else }}
+        matchExpressions:
+          - key: k8s-app
+            operator: In
+            values: [kube-dns, node-local-dns]
+{{- end }}
 {{- range $dns.ipBlocks }}
     - ipBlock:
         cidr: {{ . | quote }}
