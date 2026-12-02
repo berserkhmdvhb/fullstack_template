@@ -91,7 +91,8 @@ _DOCKER_PIN = re.compile(r"^docker://\S+@sha256:[0-9a-f]{64}$")
 _IMAGE_KEY = re.compile(r"(?i)(^|[_-])image$")
 _IMAGE_PIN = re.compile(r"@sha256:[0-9a-f]{64}")
 _WHOLE_EXPR = re.compile(r"^\$\{\{[^}]*\}\}$")
-_SECRET_REF = re.compile(r"(?<![\w.-])secrets\b(?:\s*\.\s*(\w+))?")
+# GitHub's context and secret names are case-insensitive: `SECRETS.x` is `secrets.X`.
+_SECRET_REF = re.compile(r"(?<![\w.-])secrets\b(?:\s*\.\s*(\w+))?", re.IGNORECASE)
 _QUOTED = re.compile(r"'(?:[^']|'')*'")
 _OSV_RUN = re.compile(r"osv-scanner|scan-osv\.sh")
 _IMAGE_PUSH_RUN = re.compile(
@@ -222,7 +223,7 @@ def _secret_names(text: str) -> list[str]:
 
 
 def _other_secrets(node: Any) -> bool:
-    return any(n != "GITHUB_TOKEN" for t in _scalars(node) for n in _secret_names(t))
+    return any(n.upper() != "GITHUB_TOKEN" for t in _scalars(node) for n in _secret_names(t))
 
 
 def _line(node: Any, key: str, default: int) -> int:
@@ -684,6 +685,12 @@ def check_environment_for_secrets(doc: Doc) -> list[Finding]:
     return found
 
 
+def _literal_environment(env: Any) -> bool:
+    """A non-empty environment name that is not an expression (a string, or a mapping's `name`)."""
+    name = env.get("name") if isinstance(env, LDict) else env
+    return isinstance(name, str) and bool(name.strip()) and "${{" not in name
+
+
 def check_deploy_secrets(docs: list[Doc]) -> list[Finding]:
     """The exempt caller's callee: deploy.yml exists, declares what is passed, scopes each read."""
     found: list[Finding] = []
@@ -706,12 +713,16 @@ def check_deploy_secrets(docs: list[Doc]) -> list[Finding]:
                 msg = f"job {job_id} passes {names}, which {DEPLOY_CALLEE} does not declare"
                 found.append(Finding(doc.name, job.line, "environment-for-secrets", msg))
             for callee_id, callee_job in callee.jobs():
-                names = {n for t in _scalars(callee_job) for n in _secret_names(t)}
-                if names & set(DEPLOY_SECRETS) and "environment" not in callee_job:
+                used = {n.upper() for t in _scalars(callee_job) for n in _secret_names(t)}
+                if not used & set(DEPLOY_SECRETS):
+                    continue
+                if "environment" not in callee_job:
                     msg = f"job {callee_id} reads a deploy secret with no environment:"
-                    found.append(
-                        Finding(callee.name, callee_job.line, "environment-for-secrets", msg)
-                    )
+                elif not _literal_environment(callee_job["environment"]):
+                    msg = f"job {callee_id} needs a literal environment name for its deploy secrets"
+                else:
+                    continue
+                found.append(Finding(callee.name, callee_job.line, "environment-for-secrets", msg))
     return found
 
 

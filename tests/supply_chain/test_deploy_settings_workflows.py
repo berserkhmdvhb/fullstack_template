@@ -157,6 +157,9 @@ def test_the_deploy_script_and_the_drift_render_share_the_settings_lib() -> None
     + [
         ("deploy-ops.yml", "ops"),
         ("drift.yml", "drift"),
+        ("preview.yml", "deploy"),
+        ("preview.yml", "cleanup"),
+        ("preview.yml", "sweep"),
     ],
 )
 def test_the_mask_step_runs_before_cluster_access_and_reads_only_bare_secrets(
