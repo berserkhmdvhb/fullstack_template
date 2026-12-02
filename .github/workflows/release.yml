@@ -251,6 +251,17 @@ jobs:
       immutable: ${{ needs.plan.outputs.immutable }}
       prerelease: ${{ needs.plan.outputs.prerelease }}
       digests: ${{ needs.digests.outputs.digests }}
+    # By name, never inherit: a called workflow gets only the secrets passed here, and its jobs that set
+    # `environment:` then receive the environment's value (an unset one is empty).
+    secrets:
+      GCP_WIF_PROVIDER: ${{ secrets.GCP_WIF_PROVIDER }}
+      GCP_DEPLOYER_SA: ${{ secrets.GCP_DEPLOYER_SA }}
+      GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+      GKE_CLUSTER: ${{ secrets.GKE_CLUSTER }}
+      GKE_LOCATION: ${{ secrets.GKE_LOCATION }}
+      EDGE_DOMAIN: ${{ secrets.EDGE_DOMAIN }}
+      TRUSTED_PROXY_CIDRS: ${{ secrets.TRUSTED_PROXY_CIDRS }}
+      KUBECONFIG_B64: ${{ secrets.KUBECONFIG_B64 }}
 
   # A v* tag only: the SBOMs, the OpenVEX document, the licence report, the image and chart digests and provenance.md
   # (the signed digests and how to verify them) go to the draft GitHub Release.

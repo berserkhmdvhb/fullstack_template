@@ -1,8 +1,10 @@
 """Identifying deploy values: a secret first, the variable as the fallback; four settings; masks.
 
 Static, offline. The deploy, ops, drift and preview jobs that declare an `environment:` read each
-identifying value as `secrets.X || vars.X` (a secret reaches a job of its environment by GitHub's
-own rule, without `secrets: inherit`), and the deploy and the drift render get the same settings.
+identifying value as `secrets.X || vars.X`, and the deploy and the drift render get the same
+settings. deploy.yml is a called workflow: an environment secret reaches it only when release.yml
+passes it by name (`secrets:` of the caller, never `inherit`), so the names declared in deploy.yml,
+passed by release.yml and read in deploy.yml are the same set.
 """
 
 from __future__ import annotations
@@ -191,3 +193,38 @@ def test_a_secret_preview_domain_keeps_the_url_off_the_public_deployments_page()
     assert env["PREVIEW_URL_PUBLIC"] == "${{ secrets.PREVIEW_DOMAIN == '' }}"
     upload = next(s for s in job["steps"] if "upload-artifact" in str(s.get("uses")))
     assert upload["with"]["path"] == "${{ runner.temp }}/smoke-preview.xml"
+
+
+DEPLOY_SECRETS = (
+    "GCP_WIF_PROVIDER",
+    "GCP_DEPLOYER_SA",
+    "GCP_PROJECT_ID",
+    "GKE_CLUSTER",
+    "GKE_LOCATION",
+    "EDGE_DOMAIN",
+    "TRUSTED_PROXY_CIDRS",
+    "KUBECONFIG_B64",
+)
+
+
+def test_the_secrets_deploy_yml_declares_release_yml_passes_and_deploy_yml_reads_are_one_set() -> (
+    None
+):
+    declared = set(workflow("deploy.yml")["on"]["workflow_call"]["secrets"])
+    caller = next(
+        j for j in _jobs("release.yml").values() if j.get("uses", "").endswith("deploy.yml")
+    )
+    passed = caller["secrets"]
+    assert passed != "inherit"
+    read = set(re.findall(r"secrets\.(\w+)", str(_jobs("deploy.yml"))))
+    assert declared == set(passed) == read == set(DEPLOY_SECRETS)
+    for name, value in passed.items():
+        assert value == f"${{{{ secrets.{name} }}}}"
+    for spec in workflow("deploy.yml")["on"]["workflow_call"]["secrets"].values():
+        assert spec["required"] is False
+
+
+def test_every_deploy_job_reading_a_secret_declares_an_environment() -> None:
+    for name, job in _jobs("deploy.yml").items():
+        if "secrets." in str(job):
+            assert job.get("environment"), name

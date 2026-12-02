@@ -15,7 +15,11 @@ Checks (ids are stable):
   the images, reusable-chart-release.yml the release chart; only docs-site.yml's deploy job, in
   the github-pages environment, holds pages: write), provenance
   (when a workflow calls reusable-build.yml, it must sign, verify and attest), osv-coverage,
-  environment-for-secrets, timeouts, no-dry-run-env, documented-permissions, no-release-cache
+  environment-for-secrets (a job that uses a secret, id-token or a cloud login declares an
+  environment;
+  a caller passes no secret, except release.yml's call of deploy.yml, which passes DEPLOY_SECRETS by
+  name, each as `NAME: ${{ secrets.NAME }}`, and deploy.yml must declare them and scope each read to
+  a job with an environment), timeouts, no-dry-run-env, documented-permissions, no-release-cache
   (the release path uses no build cache, no actions/cache and no setup-* cache).
 
 Known limitation: image-digest accepts a value that is one whole ``${{ }}`` expression (a digest
@@ -56,6 +60,24 @@ SCORECARD_JOB = "analysis"
 PAGES_WORKFLOW = ".github/workflows/docs-site.yml"
 PAGES_JOB = "deploy"
 PAGES_ENVIRONMENT = "github-pages"
+# The one caller allowed to pass secrets: release.yml's job that calls deploy.yml passes these
+# environment secrets by name, each as `NAME: ${{ secrets.NAME }}` (a called workflow gets only the
+# secrets its caller passes, and a job of deploy.yml that sets `environment:` then receives the
+# environment's value). Never `secrets: inherit`; any other caller, callee, name or mapping is
+# refused.
+DEPLOY_CALLER = ".github/workflows/release.yml"
+DEPLOY_CALLEE = ".github/workflows/deploy.yml"
+DEPLOY_SECRETS = (
+    "GCP_WIF_PROVIDER",
+    "GCP_DEPLOYER_SA",
+    "GCP_PROJECT_ID",
+    "GKE_CLUSTER",
+    "GKE_LOCATION",
+    "EDGE_DOMAIN",
+    "TRUSTED_PROXY_CIDRS",
+    "KUBECONFIG_B64",
+)
+_BY_NAME = re.compile(r"^\$\{\{ secrets\.(\w+) \}\}$")
 _REUSABLE_REF = "./" + REUSABLE_BUILD
 _SIGNING_REFS = {"./" + w for w in SIGNING_WORKFLOWS}
 _SIGNERS = " or ".join(w.rsplit("/", 1)[-1] for w in SIGNING_WORKFLOWS)  # for the messages
@@ -611,6 +633,20 @@ def _job_secret_reasons(job: LDict, *, top_idtoken: bool) -> list[str]:
     return reasons
 
 
+def _passes_deploy_secrets_by_name(doc: Doc, job: LDict) -> bool:
+    """The exempt caller: release.yml's call of deploy.yml with `NAME: ${{ secrets.NAME }}` only."""
+    secrets = job.get("secrets")
+    if not (doc.name.endswith(DEPLOY_CALLER) and job.get("uses") == "./" + DEPLOY_CALLEE):
+        return False
+    if not isinstance(secrets, LDict) or not secrets:
+        return False
+    for name, value in secrets.items():
+        match = _BY_NAME.match(value) if isinstance(value, str) else None
+        if name not in DEPLOY_SECRETS or not match or match[1] != name:
+            return False
+    return not any(_other_secrets(v) for k, v in job.items() if k != "secrets")
+
+
 def check_environment_for_secrets(doc: Doc) -> list[Finding]:
     found: list[Finding] = []
     env = doc.data.get("env")
@@ -621,6 +657,8 @@ def check_environment_for_secrets(doc: Doc) -> list[Finding]:
     top_idtoken = _grants_id_token(doc.data.get("permissions"))
     for job_id, job in doc.jobs():
         if "uses" in job:  # a caller cannot declare environment:, so it must not pass secrets
+            if _passes_deploy_secrets_by_name(doc, job):
+                continue
             if job.get("secrets") == "inherit" or _other_secrets(job):
                 msg = f"job {job_id} passes secrets to a called workflow (no environment)"
                 found.append(Finding(doc.name, job.line, "environment-for-secrets", msg))
@@ -643,6 +681,37 @@ def check_environment_for_secrets(doc: Doc) -> list[Finding]:
                     f"job {job_id} uses {', '.join(dict.fromkeys(reasons))} with no environment:",
                 )
             )
+    return found
+
+
+def check_deploy_secrets(docs: list[Doc]) -> list[Finding]:
+    """The exempt caller's callee: deploy.yml exists, declares what is passed, scopes each read."""
+    found: list[Finding] = []
+    callee = next((d for d in docs if d.name.endswith(DEPLOY_CALLEE)), None)
+    for doc in docs:
+        for job_id, job in doc.jobs():
+            if "uses" not in job or not _passes_deploy_secrets_by_name(doc, job):
+                continue
+            if callee is None:
+                msg = f"job {job_id} passes secrets to {DEPLOY_CALLEE}, which is not in the scan"
+                found.append(Finding(doc.name, job.line, "environment-for-secrets", msg))
+                continue
+            trigger = callee.data.get("on")
+            call = trigger.get("workflow_call") if isinstance(trigger, LDict) else None
+            declared = call.get("secrets") if isinstance(call, LDict) else None
+            declared = declared if isinstance(declared, LDict) else {}
+            missing = sorted(set(job["secrets"]) - set(declared))
+            if missing:
+                names = ", ".join(missing)
+                msg = f"job {job_id} passes {names}, which {DEPLOY_CALLEE} does not declare"
+                found.append(Finding(doc.name, job.line, "environment-for-secrets", msg))
+            for callee_id, callee_job in callee.jobs():
+                names = {n for t in _scalars(callee_job) for n in _secret_names(t)}
+                if names & set(DEPLOY_SECRETS) and "environment" not in callee_job:
+                    msg = f"job {callee_id} reads a deploy secret with no environment:"
+                    found.append(
+                        Finding(callee.name, callee_job.line, "environment-for-secrets", msg)
+                    )
     return found
 
 
@@ -981,6 +1050,7 @@ def lint(docs: list[Doc]) -> list[Finding]:
         for check in PER_DOC_CHECKS:
             findings += check(doc)
     findings += check_provenance(docs) + check_osv_coverage(docs) + check_no_release_cache(docs)
+    findings += check_deploy_secrets(docs)
     return sorted(findings, key=lambda f: (f.file, f.line, f.check))
 
 

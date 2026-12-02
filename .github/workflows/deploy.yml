@@ -42,6 +42,31 @@ on:
         type: string
         required: false
         default: ""
+    secrets:
+      GCP_WIF_PROVIDER:
+        description: The environment secret GCP_WIF_PROVIDER, passed by release.yml by name (a called workflow gets no secret otherwise)
+        required: false
+      GCP_DEPLOYER_SA:
+        description: The environment secret GCP_DEPLOYER_SA, passed by release.yml by name (a called workflow gets no secret otherwise)
+        required: false
+      GCP_PROJECT_ID:
+        description: The environment secret GCP_PROJECT_ID, passed by release.yml by name (a called workflow gets no secret otherwise)
+        required: false
+      GKE_CLUSTER:
+        description: The environment secret GKE_CLUSTER, passed by release.yml by name (a called workflow gets no secret otherwise)
+        required: false
+      GKE_LOCATION:
+        description: The environment secret GKE_LOCATION, passed by release.yml by name (a called workflow gets no secret otherwise)
+        required: false
+      EDGE_DOMAIN:
+        description: The environment secret EDGE_DOMAIN, passed by release.yml by name (a called workflow gets no secret otherwise)
+        required: false
+      TRUSTED_PROXY_CIDRS:
+        description: The environment secret TRUSTED_PROXY_CIDRS, passed by release.yml by name (a called workflow gets no secret otherwise)
+        required: false
+      KUBECONFIG_B64:
+        description: The environment secret KUBECONFIG_B64, passed by release.yml by name (a called workflow gets no secret otherwise)
+        required: false
 
 permissions: {}
 
