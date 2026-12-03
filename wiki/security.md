@@ -718,7 +718,7 @@ namespace `<fullname>-postgresql-access` admits only the backend and the migrati
 | `allow-migration-to-db` | Egress | migration job | postgresql:5432 + DNS | Migration → database |
 | `allow-frontend-to-backend` | Egress | frontend pods | the backend port (the WAF port when it is on) + DNS | Server-side calls (`BACKEND_URL`) |
 
-DNS egress goes to kube-dns only (`networkPolicy.dns`). The edge peers per mode and the full flow
+DNS egress goes to kube-dns and NodeLocal DNSCache only (`networkPolicy.dns`). The edge peers per mode and the full flow
 matrix: [Infrastructure, NetworkPolicy per mode](./infrastructure.md#networkpolicy-per-mode).
 
 ### Pod Security Standards

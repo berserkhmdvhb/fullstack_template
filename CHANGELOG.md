@@ -9,14 +9,22 @@ All notable changes to this project, following [Keep a Changelog](https://keepac
 <!-- Future changes accumulate here. When cutting a release, rename this heading to the
      version + date and open a fresh [Unreleased] above it (see wiki/releasing.md). -->
 
-### Added
+### Upgrading
 
-- Four optional per-environment deploy settings, set as GitHub environment variables, empty by default (the committed values decide, the render is byte-identical): `EDGE_MODE`, `TRUSTED_PROXY_CIDRS`, `TRUST_CF_CONNECTING_IP` and `SECRET_STORE_NAME`. The deploy and the live-drift render write them to one generated values file after `values.<env>.yaml`, and refuse a bad value by naming the variable, never the value ([Cloudflare Setup, 9.3](./wiki/cloudflare-setup.md#93-edge_domain-and-the-apps-settings), [Platform Setup](./wiki/platform-setup.md#variables-and-secrets)). Set the same values on each `drift-<env>` environment. Nothing to do when adopting.
-- The identifying deploy values (`GCP_WIF_PROVIDER`, `GCP_DEPLOYER_SA`, `GCP_PROJECT_ID`, `GKE_CLUSTER`, `GKE_LOCATION`, `EDGE_DOMAIN`, `TRUSTED_PROXY_CIDRS`, `DRIFT_WIF_PROVIDER`, `DRIFT_SA`, `PREVIEW_DOMAIN`) can be environment secrets: the workflows read `secrets.NAME || vars.NAME`, so existing variables keep working ([Platform Setup](./wiki/platform-setup.md#secret-or-variable)). Nothing to do when adopting; on a public repository, set them as environment secrets, then delete the variables.
+- **If you run the Cloudflare tunnel, re-apply `deploy/cloudflared/networkpolicy.yaml`.** The chart's policies change with the next deploy. A `networkPolicy.dns.podSelector` you set yourself still replaces the default ([Infrastructure, NetworkPolicy per mode](./wiki/infrastructure.md#networkpolicy-per-mode)).
 
 ### Security
 
 - Public repositories: `release.yml` now passes the deploy secrets (the identifying values and `KUBECONFIG_B64`) to the called `deploy.yml` by name, which a called workflow needs to see an environment secret (`KUBECONFIG_B64` was not reaching it before); the hardening lint allows exactly that call. A step before the cluster login masks the project number inside a secret provider name, the project id inside a secret service account and each CIDR of a secret list; error lines of the `EDGE_API_HOST` check no longer print the value or a host; a preview's public URL reaches the deployments page only when `PREVIEW_DOMAIN` is a variable, and its public smoke report is uploaded only then ([Security, public repositories](./wiki/security.md#public-repositories-logs-summaries-and-the-deployments-page)). Nothing to do when adopting.
+
+### Fixed
+
+- **DNS egress now reaches NodeLocal DNSCache as well as kube-dns.** On a cluster that runs NodeLocal DNSCache, the `node-local-dns` Pod answers lookups sent to the kube-dns Service address, and the network policies allowed only `k8s-app: kube-dns`: lookups timed out and the Cloudflare connector never became ready. The default DNS peer in the chart's egress policies and in `deploy/cloudflared/networkpolicy.yaml` is now `k8s-app` in (`kube-dns`, `node-local-dns`) in `kube-system`; a `networkPolicy.dns.podSelector` you set replaces it as before.
+
+### Added
+
+- Four optional per-environment deploy settings, set as GitHub environment variables, empty by default (the committed values decide, the render is byte-identical): `EDGE_MODE`, `TRUSTED_PROXY_CIDRS`, `TRUST_CF_CONNECTING_IP` and `SECRET_STORE_NAME`. The deploy and the live-drift render write them to one generated values file after `values.<env>.yaml`, and refuse a bad value by naming the variable, never the value ([Cloudflare Setup, 9.3](./wiki/cloudflare-setup.md#93-edge_domain-and-the-apps-settings), [Platform Setup](./wiki/platform-setup.md#variables-and-secrets)). Set the same values on each `drift-<env>` environment. Nothing to do when adopting.
+- The identifying deploy values (`GCP_WIF_PROVIDER`, `GCP_DEPLOYER_SA`, `GCP_PROJECT_ID`, `GKE_CLUSTER`, `GKE_LOCATION`, `EDGE_DOMAIN`, `TRUSTED_PROXY_CIDRS`, `DRIFT_WIF_PROVIDER`, `DRIFT_SA`, `PREVIEW_DOMAIN`) can be environment secrets: the workflows read `secrets.NAME || vars.NAME`, so existing variables keep working ([Platform Setup](./wiki/platform-setup.md#secret-or-variable)). Nothing to do when adopting; on a public repository, set them as environment secrets, then delete the variables.
 
 ## [4.0.0] — 2026-11-30
 
