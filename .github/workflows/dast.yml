@@ -124,7 +124,7 @@ jobs:
           if [[ "$(jq '.runs | length' "${SEC_OUTPUT_DIR}/dast/dast.sarif" 2>/dev/null || echo 0)" == "0" ]]; then
             rm -f "${SEC_OUTPUT_DIR}/dast/dast.sarif"
           fi
-      # Code scanning may be unavailable (private or fork without it): the upload must not turn the run red.
+      # Code scanning may be unavailable (private or fork without it): then the run stays green. A refused upload fails this workflow only.
       - name: Upload SARIF to code scanning
         id: sarif
         if: always() && hashFiles('output/security/dast/dast.sarif') != ''

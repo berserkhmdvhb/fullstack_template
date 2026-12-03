@@ -202,11 +202,12 @@ fi
 # of a merged rule sets the level: 3 (High) -> error, 2 (Medium) -> warning, else note.
 # Code scanning accepts only repository files as locations, and a running URL is not one: so
 # every result points at SARIF_LOCATION, line 1, and the tested addresses go in the message
-# text (the alert name, then up to 10 distinct instance URIs and "and N more"; an alert with
-# none gets the target URL). The text is escaped for SARIF message text: \ [ ] as the
+# text (the alert name, then the first 10 distinct instance URIs in sorted order and "and N more";
+# an instance without a uri is ignored; an alert with none gets the target URL). The text is escaped for SARIF message text: \ [ ] as the
 # embedded-link rule asks (a backslash before each), { and } doubled (the placeholder rule).
 # No partialFingerprints: the upload action computes primaryLocationLineHash and warns when
-# another is present, so a finding is identified by its rule id and the fixed location.
+# another is present, so a finding is identified by its rule id and the fixed location (and the
+# first line of that file: editing it reopens the alerts once).
 # The JSON report is kept.
 if [ "$zap_rc" -le 2 ] && [ -s "$zap_json" ]; then
   jq --arg target "$DAST_TARGET_URL" --arg loc "$SARIF_LOCATION" '
@@ -217,16 +218,16 @@ if [ "$zap_rc" -le 2 ] && [ -s "$zap_json" ]; then
     [.site[]?.alerts[]?] as $alerts
     | (reduce $alerts[] as $a ({order: [], m: {}};
         ($a | rid) as $k
-        | if .m[$k] then .m[$k].rank = ([.m[$k].rank, ($a | rank)] | max) | .m[$k].uris += [$a.instances[]?.uri]
+        | if .m[$k] then .m[$k].rank = ([.m[$k].rank, ($a | rank)] | max) | .m[$k].uris += [$a.instances[]?.uri | select(type == "string" and . != "")]
           else .order += [$k]
-               | .m[$k] = {id: $k, name: ($a.alert // $a.name // "alert"), rank: ($a | rank), uris: [$a.instances[]?.uri]}
+               | .m[$k] = {id: $k, name: ($a.alert // $a.name // "alert"), rank: ($a | rank), uris: [$a.instances[]?.uri | select(type == "string" and . != "")]}
           end)) as $g
     | [$g.order[] as $k | $g.m[$k]] as $rules
     | {version: "2.1.0",
        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
        runs: [{
          tool: {driver: {name: "OWASP ZAP baseline",
-                         rules: ($rules | map({id: .id, name: .name, shortDescription: {text: .name}}))}},
+                         rules: ($rules | map({id: .id, name: .name, shortDescription: {text: (.name | esc)}}))}},
          results: ($rules | map(
            (.uris | unique) as $all
            | (if ($all | length) == 0 then [$target] else $all end) as $u

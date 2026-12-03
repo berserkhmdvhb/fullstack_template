@@ -300,6 +300,30 @@ JSON
   [ "$status" -eq 0 ]
   want='Odd \[name\]: http://localhost:8000/a\[0\]?q={{0}}\\z'
   [ "$(jq -r '.runs[0].results[0].message.text' "$SEC_OUTPUT_DIR/dast/dast.sarif")" = "$want" ]
+  # the rule's shortDescription is a message string too
+  [ "$(jq -r '.runs[0].tool.driver.rules[0].shortDescription.text' "$SEC_OUTPUT_DIR/dast/dast.sarif")" = 'Odd \[name\]' ]
+}
+
+@test "instances without a usable uri are dropped: no uri, empty uri and no instances fall back to the target" {
+  SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
+  _stubs 0 2
+  ZAP_FIXTURE="$BATS_TEST_TMPDIR/zap-fixture.json"
+  export ZAP_FIXTURE
+  cat > "$ZAP_FIXTURE" <<'JSON'
+{"site":[{"@name":"http://localhost:8000","alerts":[
+  {"pluginid":"1","alert":"X","riskcode":"2","instances":[{"method":"GET"}]},
+  {"pluginid":"2","alert":"Y","riskcode":"2","instances":[{"method":"GET"},{"uri":"http://localhost:8000/m"}]},
+  {"pluginid":"3","alert":"Z","riskcode":"2","instances":[{"uri":""}]},
+  {"pluginid":"4","alert":"W","riskcode":"2","instances":[]}]}]}
+JSON
+  root="$(_repo)"
+  run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
+  [ "$status" -eq 0 ]
+  sarif="$SEC_OUTPUT_DIR/dast/dast.sarif"
+  [ "$(jq -r '.runs[0].results[0].message.text' "$sarif")" = "X: http://localhost:8000" ]
+  [ "$(jq -r '.runs[0].results[1].message.text' "$sarif")" = "Y: http://localhost:8000/m" ]
+  [ "$(jq -r '.runs[0].results[2].message.text' "$sarif")" = "Z: http://localhost:8000" ]
+  [ "$(jq -r '.runs[0].results[3].message.text' "$sarif")" = "W: http://localhost:8000" ]
 }
 
 @test "a relative SEC_OUTPUT_DIR from another cwd still gives docker an absolute -v source" {

@@ -46,9 +46,15 @@ def _run(step: dict[str, Any], env: dict[str, str], tmp: Path) -> tuple[int, str
 
 
 def _env(wf: str, job: str, sarif_id: str) -> dict[str, str]:
-    env = {"SARIF_ID": sarif_id, "TOOL_ID": "osv", "IMAGE_ID": "app", "SLUG": "amd64"}
-    assert workflow(wf)["jobs"][job]["steps"]  # the job exists
-    return env
+    """The step env as the workflow wires it (job env, then step env); no wiring, no value."""
+    doc = workflow(wf)["jobs"][job]
+    env = {
+        "IMAGE_ID": "app",
+        "SLUG": "amd64",
+        "TOOL_ID": "osv",
+    }
+    wired = {**doc.get("env", {}), **_followup(wf, job).get("env", {})}
+    return {"SARIF_ID": sarif_id, **{k: v for k, v in env.items() if k in wired}}
 
 
 @pytest.mark.parametrize(("wf", "job"), [(w, j) for w, j, _, _ in SITES])
@@ -95,6 +101,11 @@ def test_every_failing_upload_has_a_follow_up_reading_its_sarif_id() -> None:
                     continue
                 seen += 1
                 ref = f"steps.{step['id']}.outputs.sarif-id"
-                readers = [s for s in steps if ref in str(s.get("env", {}))]
-                assert readers, f"{path.name}/{name}: nothing reads {ref}"
+                readers = [
+                    s
+                    for s in steps
+                    if ref in str(s.get("env", {}))
+                    and f"steps.{step['id']}.outcome == 'failure'" in str(s.get("if", ""))
+                ]
+                assert readers, f"{path.name}/{name}: nothing reads {ref} after a failure"
     assert seen == len(SITES)
