@@ -9,6 +9,8 @@ All notable changes to this project, following [Keep a Changelog](https://keepac
 <!-- Future changes accumulate here. When cutting a release, rename this heading to the
      version + date and open a fresh [Unreleased] above it (see wiki/releasing.md). -->
 
+## [4.1.0] — 2026-12-03
+
 ### Upgrading
 
 - **If you run the Cloudflare tunnel, re-apply `deploy/cloudflared/networkpolicy.yaml`.** The chart's policies change with the next deploy. A `networkPolicy.dns.podSelector` you set yourself still replaces the default ([Infrastructure, NetworkPolicy per mode](./wiki/infrastructure.md#networkpolicy-per-mode)).
