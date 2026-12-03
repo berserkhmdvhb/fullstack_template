@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from tests.supply_chain._workflows import REPO, WORKFLOWS, load, workflow
+from tests.supply_chain._workflows import MERGED_PR_GUARD, REPO, WORKFLOWS, load, workflow
 
 DOC = REPO / "wiki" / "github-repository-settings.md"
 SCRIPT = REPO / "scripts" / "github-settings.sh"
@@ -77,9 +77,7 @@ def test_ci_ok_needs_every_blocking_job() -> None:
     gate = jobs["ci-ok"]
     assert gate["name"] == "CI OK"
     assert set(gate["needs"]) == set(jobs) - {"ci-ok"}
-    assert gate["if"].replace(" ", "") == (
-        "${{always()&&(github.event_name!='pull_request'||github.event.pull_request.state=='open')}}"
-    )
+    assert gate["if"] == "${{ always() && " + MERGED_PR_GUARD + " }}"
     assert gate["permissions"] == {"contents": "read"}
     assert gate["timeout-minutes"] <= CI_OK_MAX_TIMEOUT_MINUTES
 

@@ -12,7 +12,7 @@ import yaml
 
 from tests.supply_chain._workflows import (
     ARTIFACT_RETENTION_DAYS,
-    OPEN_PR_GUARD,
+    MERGED_PR_IF,
     REPO,
     WORKFLOWS,
     load,
@@ -245,7 +245,7 @@ def test_gitleaks_scans_pr_range_or_full_history() -> None:
 def test_ci_calls_security_unconditionally_with_the_union_of_grants() -> None:
     job = workflow("ci.yml")["jobs"]["security"]
     assert job["uses"] == "./.github/workflows/security.yml"
-    assert job.get("if", OPEN_PR_GUARD) == OPEN_PR_GUARD
+    assert job.get("if", MERGED_PR_IF) == MERGED_PR_IF
     assert not {"needs", "paths", "with"} & set(job), "security always runs, with no paths gate"
     union: dict[str, str] = {}
     for j in _jobs().values():

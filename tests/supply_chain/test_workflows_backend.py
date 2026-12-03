@@ -7,7 +7,8 @@ from typing import Any
 
 from tests.supply_chain._workflows import (
     ACTIONS,
-    OPEN_PR_GUARD,
+    MERGED_PR_GUARD,
+    MERGED_PR_IF,
     REPO,
     WORKFLOWS,
     all_files,
@@ -41,9 +42,11 @@ def _evaluate(expression: str, context: dict[str, Any]) -> str:
     """Evaluate a `${{ }}` text of the forms ci.yml's group uses (contexts, ==, &&, ||, format)."""
 
     def segment(match: re.Match[str]) -> str:
-        code = match.group(1).replace("&&", " and ").replace("||", " or ")
+        code = (
+            re.sub(r"!(?!=)", " not ", match.group(1)).replace("&&", " and ").replace("||", " or ")
+        )
         code = code.replace("github.", "github_.")
-        names = {"github_": _Ctx(context["github"]), "format": _format}
+        names = {"github_": _Ctx(context["github"]), "format": _format, "always": lambda: True}
         return str(eval(code, {"__builtins__": {}}, names))  # noqa: S307
 
     return re.sub(r"\$\{\{(.*?)\}\}", segment, expression)
@@ -89,15 +92,36 @@ def test_ci_concurrency_group_is_never_shared_by_a_pull_request_and_a_push() -> 
     assert others[0] != others[1]
 
 
-def test_ci_jobs_do_not_run_for_a_pull_request_that_is_not_open() -> None:
-    """A label change after a merge must run nothing. Every job carries the open check, or needs a
+def _if_runs(condition: str, event: str, *, merged: bool | None = None) -> bool:
+    pull_request = {} if merged is None else {"pull_request": {"merged": merged}}
+    github: dict[str, Any] = {"event_name": event, "event": pull_request}
+    return (
+        _evaluate(
+            "${{ " + condition.strip().removeprefix("${{").removesuffix("}}") + " }}",
+            {"github": github},
+        )
+        == "True"
+    )
+
+
+SCENARIOS = {
+    "open pull request": ("pull_request", False, True),
+    "closed, unmerged pull request": ("pull_request", False, True),
+    "merged pull request": ("pull_request", True, False),
+    "push to main": ("push", None, True),
+    "tag push": ("push", None, True),
+    "dispatch": ("workflow_dispatch", None, True),
+}
+
+
+def test_ci_jobs_do_not_run_for_a_merged_pull_request() -> None:
+    """A label change after a merge must run nothing. Every job carries the merged check, or needs a
     job that does (a skipped need skips the job); `CI OK` carries it, so it ends skipped."""
-    guard = OPEN_PR_GUARD
     jobs = workflow("ci.yml")["jobs"]
 
     def guarded(name: str) -> bool:
         cond = str(jobs[name].get("if", ""))
-        if guard in cond:
+        if MERGED_PR_GUARD in cond:
             return True
         if re.search(r"always\(\)|cancelled\(\)|failure\(\)", cond):
             return False
@@ -107,6 +131,20 @@ def test_ci_jobs_do_not_run_for_a_pull_request_that_is_not_open() -> None:
 
     assert [n for n in jobs if not guarded(n)] == []
     assert "always()" in jobs["ci-ok"]["if"], "it must still judge the jobs it needs"
+    for name, (event, merged, runs) in SCENARIOS.items():
+        assert _if_runs(MERGED_PR_GUARD, event, merged=merged) is runs, name
+        assert _if_runs(jobs["ci-ok"]["if"], event, merged=merged) is runs, name
+        assert _if_runs(jobs["changes"]["if"], event, merged=merged) is runs, name
+
+
+def test_a_closed_unmerged_pull_request_never_skips_ci_ok() -> None:
+    """A skipped `CI OK` counts as passed for a required check. If a label event on a closed,
+    unmerged pull request skipped it, the failing head commit would carry a passing `CI OK` and the
+    pull request could be reopened and merged before the new run reports. Only a merged pull
+    request, which can never be reopened, may skip."""
+    gate = workflow("ci.yml")["jobs"]["ci-ok"]["if"]
+    assert _if_runs(gate, "pull_request", merged=False)
+    assert not _if_runs(gate, "pull_request", merged=True)
 
 
 def test_ci_jobs_and_changes_outputs() -> None:
@@ -116,7 +154,7 @@ def test_ci_jobs_and_changes_outputs() -> None:
     assert jobs["backend"]["needs"] == "changes"
     assert jobs["backend"]["uses"] == "./.github/workflows/reusable-backend.yml"
     assert "needs" not in jobs["repo"], "the repo job is not path-filtered"
-    assert jobs["repo"]["if"] == OPEN_PR_GUARD
+    assert jobs["repo"]["if"] == MERGED_PR_IF
 
 
 def test_reusable_backend_jobs() -> None:
