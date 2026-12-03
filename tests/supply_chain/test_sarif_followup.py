@@ -28,7 +28,7 @@ SITES = [
 
 def _followup(wf: str, job: str) -> dict[str, Any]:
     steps = workflow(wf)["jobs"][job]["steps"]
-    (hit,) = [s for s in steps if "steps.sarif.outcome == 'failure'" in str(s.get("if", ""))]
+    (hit,) = [s for s in steps if s.get("if") == "always() && steps.sarif.outcome == 'failure'"]
     return hit  # type: ignore[no-any-return]
 
 
@@ -105,7 +105,7 @@ def test_every_failing_upload_has_a_follow_up_reading_its_sarif_id() -> None:
                     s
                     for s in steps
                     if ref in str(s.get("env", {}))
-                    and f"steps.{step['id']}.outcome == 'failure'" in str(s.get("if", ""))
+                    and s.get("if") == f"always() && steps.{step['id']}.outcome == 'failure'"
                 ]
                 assert readers, f"{path.name}/{name}: nothing reads {ref} after a failure"
     assert seen == len(SITES)

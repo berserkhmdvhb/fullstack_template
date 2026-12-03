@@ -54,6 +54,8 @@ def _text(value: object) -> str:
 def _equal(a: object, b: object) -> bool:
     if isinstance(a, str) and isinstance(b, str):
         return a.lower() == b.lower()
+    if type(a) is not type(b):
+        raise Unsupported(f"comparing {a!r} with {b!r}: GitHub coerces the types, this does not")
     return a == b
 
 
@@ -62,6 +64,7 @@ class _Parser:
         self.tokens = _tokens(text)
         self.pos = 0
         self.context = context
+        self.live = True  # False while parsing the side of `&&` / `||` that is not evaluated
 
     def peek(self) -> tuple[str, str] | None:
         return self.tokens[self.pos] if self.pos < len(self.tokens) else None
@@ -86,7 +89,9 @@ class _Parser:
         value = self.and_()
         while self.at("||"):
             self.pos += 1
+            was, self.live = self.live, self.live and not _truthy(value)
             right = self.and_()
+            self.live = was
             value = value if _truthy(value) else right
         return value
 
@@ -94,7 +99,9 @@ class _Parser:
         value = self.cmp()
         while self.at("&&"):
             self.pos += 1
+            was, self.live = self.live, self.live and _truthy(value)
             right = self.cmp()
+            self.live = was
             value = right if _truthy(value) else value
         return value
 
@@ -106,7 +113,7 @@ class _Parser:
                 raise Unsupported("`!a == b`: write the parentheses")
             op = self.take("op")
             right = self.unary()
-            return _equal(left, right) == (op == "==")
+            return not self.live or _equal(left, right) == (op == "==")
         return left
 
     def unary(self) -> object:
@@ -137,12 +144,16 @@ class _Parser:
                 args.append(self.or_())
                 if self.at(","):
                     self.pos += 1
+                elif not self.at(")"):
+                    raise Unsupported(f"expected , or ) after an argument, found {self.peek()}")
             self.take("op", ")")
             return self.call(value, args)
         return self.path(value)
 
     def path(self, head: str) -> object:
-        value: object = self.context.get(head)
+        if head not in self.context:
+            raise Unsupported(f"context {head}")
+        value: object = self.context[head]
         while self.at("."):
             self.pos += 1
             if self.at("*"):

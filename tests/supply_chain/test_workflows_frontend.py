@@ -247,6 +247,7 @@ def _run_filter(
         (".release-please-manifest.json", True, False),
         ("docker-compose.yml", True, False),
         ("README.md", True, False),
+        ("CHANGELOG.md", True, False),
         (".env.example", True, False),
         ("charts/your-service-name/templates/pdb.yaml", True, False),
         ("agent/skills/quality-gates/SKILL.md", True, False),

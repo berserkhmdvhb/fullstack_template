@@ -92,7 +92,7 @@ def test_ci_concurrency_group_is_never_shared_by_a_pull_request_and_a_push() -> 
     open7 = _group(_context("pull_request", "refs/pull/7/merge", _pr(7)))
     open7_again = _group(_context("pull_request", "refs/pull/7/merge", _pr(7, state="closed")))
     open8 = _group(_context("pull_request", "refs/pull/8/merge", _pr(8)))
-    merged7 = _group(_context("pull_request", "refs/heads/main", _pr(7, merged=True)))
+    merged7 = _group(SCENARIOS["merged into the default branch"][0])
     no_number = _group(_context("pull_request", "refs/pull/7/merge", _pr(None)))
     others = [_group(SCENARIOS[n][0]) for n in ("push to main", "tag push", "dispatch")]
     assert open7 == open7_again
@@ -169,7 +169,15 @@ def test_the_evaluator_refuses_what_it_does_not_know() -> None:
     ctx = {"github": {"event_name": "Push"}}
     assert evaluate("github.event_name == 'push'", ctx) is True, "strings compare ignoring case"
     assert evaluate("false || true", ctx) is True
-    for text in ("!github.x == 'a'", "github.x ~ 1", "toJSON(github)", "a <= 1"):
+    for text in (
+        "!github.x == 'a'",
+        "github.x ~ 1",
+        "toJSON(github)",
+        "a <= 1",
+        "github.nothing == false",  # null against a boolean: GitHub coerces, so say so
+        "format('{0}' 'x')",  # a missing comma
+        "unknown.event_name",
+    ):
         with pytest.raises(Unsupported):
             evaluate(text, ctx)
 

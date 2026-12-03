@@ -207,7 +207,7 @@ fi
 # embedded-link rule asks (a backslash before each), { and } doubled (the placeholder rule).
 # No partialFingerprints: the upload action computes primaryLocationLineHash and warns when
 # another is present, so a finding is identified by its rule id and the fixed location (and the
-# first line of that file: editing it reopens the alerts once).
+# first lines of that file: editing it reopens the alerts once).
 # The JSON report is kept.
 if [ "$zap_rc" -le 2 ] && [ -s "$zap_json" ]; then
   jq --arg target "$DAST_TARGET_URL" --arg loc "$SARIF_LOCATION" '

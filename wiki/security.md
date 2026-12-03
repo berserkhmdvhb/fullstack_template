@@ -769,7 +769,7 @@ operational steps in
 - **DAST — OWASP ZAP (scan-time).** `zap-baseline.py` (single-source
   `infra/security/local/scan-dast.sh`) spiders the target and scans it passively for
   web vulnerabilities. It is **advisory** (findings warn; only a tool error or a refused code scanning upload fails) and
-  writes a SARIF report (`dast.sarif`): one result per rule, located at `infra/security/config.yaml` because code scanning accepts only repository files, with the tested addresses in the message. The first accepted upload opens alerts for the existing ZAP findings. An alert's identity includes the first line of `infra/security/config.yaml`, so editing the head of that file reopens them once. The full active / OpenAPI-driven / authenticated
+  writes a SARIF report (`dast.sarif`): one result per rule, located at `infra/security/config.yaml` because code scanning accepts only repository files, with the tested addresses in the message. The first accepted upload opens alerts for the existing ZAP findings. An alert's identity includes the first lines of `infra/security/config.yaml`, so editing the head of that file reopens them once. The full active / OpenAPI-driven / authenticated
   scan is not wired into the script: it is the runbook's job, with ZAP's own scripts.
 - **WAF — Coraza (runtime).** An in-cluster **Coraza** proxy (Go, CNCF) runs as an
   Envoy wasm plugin with the **OWASP Core Rule Set**, fronting the API surface

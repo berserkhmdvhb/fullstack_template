@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 
 GIT: str = shutil.which("git") or "/usr/bin/git"
 SCM_CLI = ("-m", "setuptools_scm", "--root")
-SEMVER = re.compile(r"^\d+\.\d+\.\d+$")
+SEMVER = re.compile(r"^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$")
 
 
 def _config() -> dict[str, Any]:
@@ -192,4 +192,18 @@ def test_an_uncut_changelog_is_caught_and_a_cut_or_first_release_is_not(tmp_path
     assert _uncut_version(tmp_path) is None
     manifest.write_text('{".": "0.0.0"}', encoding="utf-8")
     changelog.write_text("## [Unreleased]\n", encoding="utf-8")
+    assert _uncut_version(tmp_path) is None
+
+
+def test_a_pre_release_version_needs_its_own_heading_and_passes_the_version_pattern(
+    tmp_path: Path,
+) -> None:
+    assert SEMVER.match("1.2.3-rc.1")
+    assert not SEMVER.match("1.2.3-")
+    manifest = tmp_path / ".release-please-manifest.json"
+    changelog = tmp_path / "CHANGELOG.md"
+    manifest.write_text('{".": "1.2.3-rc.1"}', encoding="utf-8")
+    changelog.write_text("## [Unreleased]\n\n## [1.2.3] — 2026-11-30\n", encoding="utf-8")
+    assert _uncut_version(tmp_path) == "1.2.3-rc.1"
+    changelog.write_text("## [Unreleased]\n\n## [1.2.3-rc.1] — 2026-11-30\n", encoding="utf-8")
     assert _uncut_version(tmp_path) is None

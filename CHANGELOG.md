@@ -9,15 +9,19 @@ All notable changes to this project, following [Keep a Changelog](https://keepac
 <!-- Future changes accumulate here. When cutting a release, rename this heading to the
      version + date and open a fresh [Unreleased] above it (see wiki/releasing.md). -->
 
+### Upgrading
+
+- **Before taking this, give `CHANGELOG.md` a `## [<version>]` heading for your `.release-please-manifest.json` version.** A new test fails without it (`0.0.0`, an adopted copy's reset manifest, is exempt), and it needs the file to exist. Cut the changelog as in [Creating a Release](./wiki/releasing.md#2-cut-the-changelog); in an adopted copy, remove the template's version headings first.
+
 ### Changed
 
-- **The release pull request's CI fails until the changelog is cut.** A test compares the manifest's version with the changelog's headings, and cutting the changelog is a step of its own before the merge ([Creating a Release](./wiki/releasing.md#2-cut-the-changelog)).
+- **The release pull request's CI fails until the changelog is cut.** A test compares the manifest's version with the changelog's headings, and cutting the changelog is a step of its own before the merge ([Creating a Release](./wiki/releasing.md#2-cut-the-changelog); [Upgrading](./wiki/template-upgrades.md#upgrading)). Until the changelog is cut, take the Upgrading step above.
 
 ### Fixed
 
-- **ZAP findings now reach code scanning.** Every upload was refused because the SARIF named the tested URL as the file, and code scanning accepts only repository files. Each rule now has one result that points at `infra/security/config.yaml`, with the tested addresses in the message. The first accepted run opens alerts for the existing ZAP findings.
-- **A refused upload is reported as refused.** The follow-up step said "code scanning is not available" for any failure. It now tells a refused or unprocessed file (an error line, and a failed run for DAST only) from an upload that was not possible (the warning, as before) ([CI/CD](./wiki/ci-cd.md)).
-- **A label change on a merged pull request no longer cancels the release run.** CI now keys its concurrency group on the pull request number, and runs no job for a pull request that is already merged into the default branch ([CI/CD](./wiki/ci-cd.md)).
+- **ZAP findings now reach code scanning.** Every upload was refused because the SARIF named the tested URL as the file, and code scanning accepts only repository files. Each rule now has one result that points at `infra/security/config.yaml`, with the tested addresses in the message. The first accepted run opens alerts for the existing ZAP findings. Nothing to do when adopting.
+- **A refused upload is reported as refused.** The follow-up step said "code scanning is not available" for any failure. It now tells a refused or unprocessed file (an error line, and a failed run for DAST only) from an upload that was not possible (the warning, as before) ([CI/CD](./wiki/ci-cd.md)). Nothing to do when adopting.
+- **A label change on a merged pull request no longer cancels main's CI run.** CI now keys its concurrency group on the pull request number, and runs no job for a pull request that is already merged into the default branch ([CI/CD](./wiki/ci-cd.md)). Nothing to do when adopting.
 
 ## [4.1.0] — 2026-12-03
 
