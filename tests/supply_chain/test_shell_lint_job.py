@@ -49,7 +49,7 @@ def test_shellcheck_runs_on_prs_pushes_and_tags_unconditionally() -> None:
     assert on["push"]["branches"] == ["main"], "shellcheck must run on pushes to main"
     assert on["push"]["tags"] == ["v*"], "shellcheck must run on tags"
     assert job().get("if", MERGED_PR_IF) == MERGED_PR_IF, (
-        "runs on every event but a closed pull request's"
+        "runs on every event but a pull request merged into the default branch"
     )
     assert "if" not in step(), "the Shellcheck step has no condition"
 

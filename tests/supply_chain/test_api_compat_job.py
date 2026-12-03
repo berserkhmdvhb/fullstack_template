@@ -41,7 +41,7 @@ def test_the_job_is_blocking_least_privilege_and_always_runs() -> None:
     j = job()
     assert "continue-on-error" not in j
     assert j["if"] == MERGED_PR_IF, (
-        "the script skips pushes itself; only a pull request that is not open skips the job"
+        "the script skips pushes itself; only a merge into the default branch skips"
     )
     assert "needs" not in j
     assert j["permissions"] == {"contents": "read"}
