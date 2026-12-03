@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.k8s._kube import ROOT, oci_platform, push_from_node
+from tests.k8s._kube import NODE, ROOT, oci_platform, push_from_node
 
 
 @pytest.mark.parametrize(
@@ -36,7 +36,7 @@ FAKE_DOCKER = r"""#!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FAKE_STATE/calls"
 node() { printf '%s' "$FAKE_STATE/node$1"; }
 case "$1 $2" in
-  "exec fst-control-plane")
+  "exec @NODE@")
     case "$3" in
       uname) echo x86_64 ;;
       rm) rm -f "$(node "$5")" ;;
@@ -45,7 +45,10 @@ case "$1 $2" in
         # `... images export --platform P <out> <image>`: the output is the last but one argument.
         out="${args[$# - 2]}"
         if [ "$out" = "-" ]; then printf 'tar-bytes'; else
-          mkdir -p "$(dirname "$(node "$out")")"; printf 'tar-bytes' > "$(node "$out")"
+          mkdir -p "$(dirname "$(node "$out")")"
+          # 1.5 MB: the size class `docker exec` lost the end of
+          head -c 1500000 /dev/urandom > "$(node "$out")"
+          sha256sum < "$(node "$out")" > "$FAKE_STATE/exported.sha"
         fi ;;
     esac ;;
 esac
@@ -57,7 +60,8 @@ case "$1" in
     [ "${FAKE_FAIL:-}" = load ] && { echo "load failed" >&2; exit 1; }
     while [ $# -gt 0 ]; do
       if [ "$1" = --input ]; then
-        [ -s "$2" ] && echo "loaded $2" >> "$FAKE_STATE/loads"
+        echo "loaded $2" >> "$FAKE_STATE/loads"
+        sha256sum < "$2" > "$FAKE_STATE/loaded.sha"
       fi
       shift
     done
@@ -71,7 +75,7 @@ def _fake_docker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     fake = bin_dir / "docker"
-    fake.write_text(FAKE_DOCKER, encoding="utf-8")
+    fake.write_text(FAKE_DOCKER.replace("@NODE@", NODE), encoding="utf-8")
     fake.chmod(0o755)
     state = tmp_path / "state"
     (state / "node").mkdir(parents=True)
@@ -86,7 +90,7 @@ def _calls(state: Path) -> list[list[str]]:
 
 
 def _exported(calls: list[list[str]]) -> list[str]:
-    return [c[-2] for c in calls if c[:2] == ["exec", "fst-control-plane"] and "export" in c]
+    return [c[-2] for c in calls if c[:2] == ["exec", NODE] and "export" in c]
 
 
 def test_the_image_is_exported_to_a_file_copied_out_and_loaded_from_it(
@@ -99,13 +103,16 @@ def test_the_image_is_exported_to_a_file_copied_out_and_loaded_from_it(
     # a file under /var, not a tmpfs: `docker cp` cannot read kind's /tmp and /run
     assert node_file.startswith("/var/")
     (cp,) = (c for c in calls if c[0] == "cp")
-    assert cp[1] == f"fst-control-plane:{node_file}"
+    assert cp[1] == f"{NODE}:{node_file}"
     (load,) = (c for c in calls if c[0] == "load")
     assert load[load.index("--input") + 1] == cp[2]
     assert (state / "loads").read_text(encoding="utf-8").strip() == f"loaded {cp[2]}"
+    exported = (state / "exported.sha").read_text(encoding="utf-8")
+    assert exported
+    assert (state / "loaded.sha").read_text(encoding="utf-8") == exported
     assert not Path(cp[2]).exists()
     assert not (state / "node" / node_file.lstrip("/")).exists()
-    assert ["exec", "fst-control-plane", "rm", "-f", node_file] in calls
+    assert ["exec", NODE, "rm", "-f", node_file] in calls
 
 
 def test_each_call_exports_to_a_name_of_its_own(
