@@ -10,7 +10,9 @@ import re
 import shutil
 import ssl
 import subprocess
+import tempfile
 import urllib.request
+import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -290,11 +292,35 @@ def push_from_node(image: str, ref: str) -> None:
     (127.0.0.1:<port>/<repository>:<tag>), with a label of its own: the node then holds nothing
     else with its config, so a Pod that pulls it reports the registry's digest as its imageID
     (a shared config reports the first of its names, such as the loaded copy's). The local tags
-    and the committed container's are removed; nothing leaves the loopback."""
-    ctr = f"{_tool('docker')} exec {NODE} ctr -n k8s.io images"
-    load = f"{_tool('docker')} load --quiet"
+    and the committed container's are removed; nothing leaves the loopback.
+
+    The export goes to a file in the node, is copied out with ``docker cp`` and loaded from that
+    file, never piped from ``docker exec``: when the command has exited but its last output is still
+    in the daemon and the reader pauses for a few seconds (``docker load`` does while it ingests a
+    layer), ``docker exec`` drops the end of the stream and still exits 0. The file is under /var,
+    which is not a tmpfs (``docker cp`` cannot read kind's /tmp and /run)."""
     platform = oci_platform(docker("exec", NODE, "uname", "-m"))
-    _run(["bash", "-c", f"set -o pipefail; {ctr} export --platform {platform} - {image} | {load}"])
+    node_file = f"/var/fst-image-{uuid.uuid4().hex}.tar"
+    try:
+        docker(
+            "exec",
+            NODE,
+            "ctr",
+            "-n",
+            "k8s.io",
+            "images",
+            "export",
+            "--platform",
+            platform,
+            node_file,
+            image,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            host_file = f"{tmp}/image.tar"
+            docker("cp", f"{NODE}:{node_file}", host_file)
+            docker("load", "--quiet", "--input", host_file)
+    finally:
+        docker("exec", NODE, "rm", "-f", node_file, check=False)
     container = f"fst-push-{ref.rsplit('/', 1)[-1].replace(':', '-')}"
     docker("rm", "-f", container, check=False)
     try:
