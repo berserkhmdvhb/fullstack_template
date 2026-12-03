@@ -18,7 +18,7 @@
 Every adopter action is in the Upgrading list of the [`[4.1.0]` block](../CHANGELOG.md#410--2026-12-03); read it before deploying.
 
 ### New Features
-- Four optional deploy settings per environment, as GitHub environment variables: `EDGE_MODE`, `TRUSTED_PROXY_CIDRS`, `TRUST_CF_CONNECTING_IP` and `SECRET_STORE_NAME`; empty, the committed values decide ([Cloudflare Setup, 9.3](./cloudflare-setup.md#93-edge_domain-and-the-apps-settings))
+- Four optional deploy settings per environment, as GitHub environment variables: `EDGE_MODE`, `TRUSTED_PROXY_CIDRS` (or a secret), `TRUST_CF_CONNECTING_IP` and `SECRET_STORE_NAME`; empty, the committed values decide ([Cloudflare Setup, 9.3](./cloudflare-setup.md#93-edge_domain-and-the-apps-settings))
 - The identifying deploy values can be environment secrets, read as `secrets.NAME || vars.NAME`, so existing variables keep working ([Platform Setup](./platform-setup.md#secret-or-variable))
 
 ### Bug Fixes

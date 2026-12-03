@@ -691,7 +691,7 @@ gh variable set EDGE_DOMAIN --env qa --body "${LAB_DOMAIN}" -R "${GH_REPO}"
 gh variable set EDGE_DOMAIN --env production --body "${DOMAIN}" -R "${GH_REPO}"
 ```
 
-Each command prints a confirmation line. Set only one of the two: a secret wins over a variable of the same name. If you set the variable first on a public repository, delete it once the secret is set (`gh variable delete EDGE_DOMAIN --env dev -R "${GH_REPO}"`), and delete the logs of the runs that printed it.
+Each command prints a confirmation line. Set only one of the two: a secret wins over a variable of the same name. If you set the variable first on a public repository, delete it once the secret is set (`gh variable delete EDGE_DOMAIN --env dev -R "${GH_REPO}"`, and the same for `qa` and `production`), and delete the logs of the runs that printed it.
 
 The settings script can set the variables from its vars file, as `ENV_dev_EDGE_DOMAIN` and so on ([GitHub repository settings](./github-repository-settings.md)); it never sets a secret. The optional backend-only `api` host has its own variable, `EDGE_API_HOST`: see [9.5](#95-optional-the-api-host). Leave it empty for now.
 
@@ -798,7 +798,7 @@ The web app keeps calling `/api` on its own origin either way. The `api` host is
 
 > **Do now.** After the pipeline's first deploy.
 
-With `EDGE_DOMAIN` set per environment (9.3) and the routes in place, push: the pipeline deploys dev, then qa, then production ([CI/CD](./ci-cd.md#deploy-chain)), verifies each rollout and smoke tests it through a port-forward. Each environment's deployment links `DEPLOY_URL`. A deploy that fails the placeholder guard names `EDGE_DOMAIN` when the variable is missing in that environment.
+With `EDGE_DOMAIN` set per environment (9.3) and the routes in place, push: the pipeline deploys dev, then qa, then production ([CI/CD](./ci-cd.md#deploy-chain)), verifies each rollout and smoke tests it through a port-forward. Each environment's deployment links `DEPLOY_URL`. A deploy that fails the placeholder guard names `EDGE_DOMAIN` when it is missing in that environment.
 
 **At launch** (when production goes public):
 1. Delete the production host's Access application (9.1), and nothing else.
