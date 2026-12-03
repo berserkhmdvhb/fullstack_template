@@ -156,7 +156,7 @@ The optional WAF (`waf.enabled`) sits between the edge and the backend.
 | I | Errors leak internals | one problem-details error body with the request id ([error responses](./api-reference.md#error-responses)); no `Server` header ([ADR-0004](./adr/0004-one-uvicorn-process-per-pod.md)) | the frontend's rewrite header (above) |
 | D | Large bodies, slow clients, request floods | `MAX_REQUEST_BODY_BYTES`, per-client rate limits ([Rate limiting](./security.md#rate-limiting)), memory limit equal to request ([ADR-0012](./adr/0012-cpu-requests-no-cpu-limits.md)), HPA and PDB | the in-memory limiter is per Pod unless Redis is configured |
 | E | Code execution in a container escalates | distroless images, non-root, read-only root filesystem, no privilege escalation, dropped capabilities, seccomp `RuntimeDefault`, restricted Pod Security, `automountServiceAccountToken: false` ([Container security](./security.md#container-security), [Pod Security](./security.md#pod-security-standards), [ADR-0013](./adr/0013-distroless-runtime-one-interpreter.md)) | a kernel or runtime escape is the platform's to patch |
-| E | A compromised Pod reaches other services | default-deny NetworkPolicies in both namespaces, DNS egress to kube-dns only ([NetworkPolicy](./security.md#networkpolicy)) | egress the operator opens with `extraEgress` |
+| E | A compromised Pod reaches other services | default-deny NetworkPolicies in both namespaces, DNS egress to kube-dns and NodeLocal DNSCache only ([NetworkPolicy](./security.md#networkpolicy)) | egress the operator opens with `extraEgress` |
 
 ## 4. The database
 

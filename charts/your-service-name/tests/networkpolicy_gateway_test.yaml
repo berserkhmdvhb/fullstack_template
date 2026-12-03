@@ -131,7 +131,7 @@ tests:
               ports: [{protocol: TCP, port: 8000}]
             - to:
                 - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
-                  podSelector: {matchLabels: {k8s-app: kube-dns}}
+                  podSelector: {matchExpressions: [{key: k8s-app, operator: In, values: [kube-dns, node-local-dns]}]}
               ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
 
   - it: each parentRefs namespace is a peer once; a parentRef without a namespace means the release namespace
@@ -217,7 +217,7 @@ tests:
       - equal: {path: 'spec.egress[0].ports', value: [{protocol: TCP, port: 9090}]}
         documentSelector: {path: metadata.name, value: svc-your-service-name-allow-frontend-to-backend}
 
-  - it: DNS egress goes to kube-dns only, on every egress policy
+  - it: DNS egress goes to kube-dns and node-local-dns only, on every egress policy
     set: {waf: {enabled: true}}
     asserts:
       - equal: &dns
@@ -225,7 +225,7 @@ tests:
           value:
             to:
               - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
-                podSelector: {matchLabels: {k8s-app: kube-dns}}
+                podSelector: {matchExpressions: [{key: k8s-app, operator: In, values: [kube-dns, node-local-dns]}]}
             ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
         documentSelector: {path: metadata.name, value: svc-your-service-name-allow-backend-to-db}
       - equal: *dns

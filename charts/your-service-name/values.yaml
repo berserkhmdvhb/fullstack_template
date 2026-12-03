@@ -428,10 +428,10 @@ edge:
 # ---- NetworkPolicy -------------------------------------------------------------
 # The app namespace is default-deny; templates/network-policy.yaml allows each flow on both ends.
 networkPolicy:
-  # DNS egress goes to kube-dns only (every egress policy uses it). An empty selector means the
-  # default, and a set one replaces it. Defaults: namespaceSelector
-  # {kubernetes.io/metadata.name: kube-system}, podSelector {k8s-app: kube-dns}. ipBlocks adds
-  # resolver IPs, for example NodeLocal DNSCache: [169.254.20.10/32].
+  # DNS egress goes to kube-dns and NodeLocal DNSCache only (every egress policy uses it). An empty
+  # selector means the default, and a set one replaces it. Defaults: namespaceSelector
+  # {kubernetes.io/metadata.name: kube-system}, podSelector k8s-app in (kube-dns, node-local-dns).
+  # ipBlocks adds resolver IPs, for example a NodeLocal DNSCache address: [169.254.20.10/32].
   dns:
     namespaceSelector: {}
     podSelector: {}

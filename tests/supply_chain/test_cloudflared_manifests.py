@@ -3,11 +3,15 @@
 
 from __future__ import annotations
 
+import os
 import re
+import subprocess
 from pathlib import Path
 from typing import Any
 
 import yaml
+
+from tests.backend.test_chart_production_guard import CHART, find_helm, require_helm
 
 ROOT = Path(__file__).resolve().parents[2]
 DIR = ROOT / "deploy" / "cloudflared"
@@ -80,3 +84,29 @@ def test_nothing_may_connect_to_the_connector() -> None:
     policy = load("networkpolicy.yaml")["spec"]
     assert policy["ingress"] == []
     assert set(policy["policyTypes"]) == {"Ingress", "Egress"}
+
+
+def test_the_dns_peer_is_the_charts_default_dns_peer() -> None:
+    """Both allow kube-dns and NodeLocal DNSCache; one rule kept in two places must not drift."""
+    helm = require_helm(find_helm(), ci=bool(os.environ.get("CI")))
+    out = subprocess.run(
+        [helm, "template", "svc", str(CHART)], check=True, capture_output=True, text=True
+    ).stdout
+    chart_peers = [
+        rule["to"]
+        for doc in yaml.safe_load_all(out)
+        if doc and doc.get("kind") == "NetworkPolicy"
+        for rule in doc["spec"].get("egress", [])
+        if {"port": 53, "protocol": "UDP"} in rule.get("ports", [])
+    ]
+    assert chart_peers, "the chart renders no DNS egress rule"
+    connector = next(
+        rule["to"]
+        for rule in load("networkpolicy.yaml")["spec"]["egress"]
+        if {"protocol": "UDP", "port": 53} in rule["ports"]
+    )
+    assert all(peers == connector for peers in chart_peers)
+    expression = connector[0]["podSelector"]["matchExpressions"]
+    assert expression == [
+        {"key": "k8s-app", "operator": "In", "values": ["kube-dns", "node-local-dns"]}
+    ]
