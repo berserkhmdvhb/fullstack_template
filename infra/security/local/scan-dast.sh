@@ -68,6 +68,10 @@ echo '{"version":"2.1.0","runs":[]}' > "$merged_sarif"
 # $2 (PROJECT_ROOT) is accepted for signature parity with the other scanners but
 # is not used: a DAST scan targets a running app (a URL), not the repo tree.
 
+# The one location every SARIF result carries: the file that holds dast.zap_image. Code scanning
+# accepts only repository files; the URL that was scanned is not one.
+readonly SARIF_LOCATION="infra/security/config.yaml"
+
 DOCKER_BIN="${DOCKER_BIN:-docker}"                       # overridable: the test seam
 CURL_BIN="${CURL_BIN:-curl}"                             # overridable: the test seam
 # The ZAP image (the "version" pin for this scanner) and the app to scan. The app
@@ -193,26 +197,44 @@ else
 fi
 
 # ---------- Convert ZAP's JSON report to SARIF 2.1.0 (jq) --------------------
-# Each alert is one result: ruleId = pluginid-<slug of the alert name>; riskcode
-# 3 (High) -> error, 2 (Medium) -> warning, else (Low, Informational) -> note; each
-# instance URI is a location (capped at 10 per alert; an alert with none gets the target URL). The JSON report is kept.
+# One result per rule id (alerts with the same id, such as several sites, merge; first
+# appearance sets the order). ruleId = pluginid-<slug of the alert name>; the highest riskcode
+# of a merged rule sets the level: 3 (High) -> error, 2 (Medium) -> warning, else note.
+# Code scanning accepts only repository files as locations, and a running URL is not one: so
+# every result points at SARIF_LOCATION, line 1, and the tested addresses go in the message
+# text (the alert name, then up to 10 distinct instance URIs and "and N more"; an alert with
+# none gets the target URL). The text is escaped for SARIF message text: \ [ ] as the
+# embedded-link rule asks (a backslash before each), { and } doubled (the placeholder rule).
+# No partialFingerprints: the upload action computes primaryLocationLineHash and warns when
+# another is present, so a finding is identified by its rule id and the fixed location.
+# The JSON report is kept.
 if [ "$zap_rc" -le 2 ] && [ -s "$zap_json" ]; then
-  jq --arg target "$DAST_TARGET_URL" '
+  jq --arg target "$DAST_TARGET_URL" --arg loc "$SARIF_LOCATION" '
     def slug: ascii_downcase | gsub("[^a-z0-9]+"; "-") | sub("^-"; "") | sub("-$"; "");
-    def lvl: if (.riskcode | tostring) == "3" then "error" elif (.riskcode | tostring) == "2" then "warning" else "note" end;
+    def rank: if (.riskcode | tostring) == "3" then 3 elif (.riskcode | tostring) == "2" then 2 else 0 end;
     def rid: "\(.pluginid // .alertRef // "0")-\((.alert // .name // "alert") | slug)";
+    def esc: gsub("\\\\"; "\\\\") | gsub("\\["; "\\[") | gsub("\\]"; "\\]") | gsub("\\{"; "{{") | gsub("\\}"; "}}");
     [.site[]?.alerts[]?] as $alerts
+    | (reduce $alerts[] as $a ({order: [], m: {}};
+        ($a | rid) as $k
+        | if .m[$k] then .m[$k].rank = ([.m[$k].rank, ($a | rank)] | max) | .m[$k].uris += [$a.instances[]?.uri]
+          else .order += [$k]
+               | .m[$k] = {id: $k, name: ($a.alert // $a.name // "alert"), rank: ($a | rank), uris: [$a.instances[]?.uri]}
+          end)) as $g
+    | [$g.order[] as $k | $g.m[$k]] as $rules
     | {version: "2.1.0",
        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
        runs: [{
          tool: {driver: {name: "OWASP ZAP baseline",
-                         rules: ($alerts | unique_by(rid) | map({id: rid, name: (.alert // .name // "alert"),
-                                 shortDescription: {text: (.alert // .name // "alert")}}))}},
-         results: ($alerts | map({ruleId: rid, level: lvl,
-                 message: {text: (.alert // .name // "alert")},
-                 locations: (([.instances[]?.uri] | unique | .[:10]) as $u
-                             | (if ($u | length) == 0 then [$target] else $u end)
-                             | map({physicalLocation: {artifactLocation: {uri: .}}}))}))
+                         rules: ($rules | map({id: .id, name: .name, shortDescription: {text: .name}}))}},
+         results: ($rules | map(
+           (.uris | unique) as $all
+           | (if ($all | length) == 0 then [$target] else $all end) as $u
+           | {ruleId: .id,
+              level: (if .rank == 3 then "error" elif .rank == 2 then "warning" else "note" end),
+              message: {text: ((.name + ": " + ($u[:10] | join(", "))
+                                + (if ($u | length) > 10 then " and \(($u | length) - 10) more" else "" end)) | esc)},
+              locations: [{physicalLocation: {artifactLocation: {uri: $loc}, region: {startLine: 1}}}]}))
        }]}' "$zap_json" > "$merged_sarif" || echo '{"version":"2.1.0","runs":[]}' > "$merged_sarif"
 fi
 

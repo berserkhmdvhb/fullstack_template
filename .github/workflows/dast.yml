@@ -133,11 +133,20 @@ jobs:
         with:
           sarif_file: ${{ env.SEC_OUTPUT_DIR }}/dast/dast.sarif
           category: zap
-      - name: Warn when code scanning is unavailable
+      - name: Report a code scanning upload that failed
         if: always() && steps.sarif.outcome == 'failure'
+        env:
+          SARIF_ID: ${{ steps.sarif.outputs.sarif-id }}
         run: |
-          echo "::warning::code scanning is not available; the ZAP findings are in the dast artifact"
-          echo "- SARIF upload skipped: code scanning not available; see the dast artifact" >> "$GITHUB_STEP_SUMMARY"
+          # An id means GitHub took the upload and then refused or could not process it; no id means the upload was not possible.
+          if [[ -n "$SARIF_ID" ]]; then
+            echo "::error::code scanning did not accept the ZAP SARIF file; the findings are in the dast artifact, read the upload step's log"
+            echo "- SARIF upload refused: code scanning did not accept the file; the findings are in the dast artifact, read the upload step's log" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          else
+            echo "::warning::code scanning is not available; the ZAP findings are in the dast artifact"
+            echo "- SARIF upload skipped: code scanning not available; see the dast artifact" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

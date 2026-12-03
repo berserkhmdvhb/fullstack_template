@@ -93,7 +93,7 @@ flowchart LR
 | Blocking, release | Fails the release run (`main` and `v*` tags, where the images exist; a pull request builds no image to scan, so none of these runs there) | `build` (digest check), `image-checks` (structure checks on the pushed digest, before signing), `grype` (threshold `policy.fail_level` in `infra/security/config.yaml`) |
 | Advisory | Findings become a `::warning` annotation and a step-summary line; fails only on a tool error; never a required check | `pip-audit`, the `advisory` matrix (`osv`, `guarddog`, `checkov`, `kubescape`), `Unit (Python 3.14)`, `live` on pull requests, `grant`, `vex`, DAST |
 
-SARIF from the scanners goes to code scanning with `continue-on-error`, so a repository without code scanning stays green and a summary line says so.
+SARIF from the scanners goes to code scanning with `continue-on-error`, so a repository without code scanning stays green and a summary line says so. When GitHub took the file and then refused or could not process it, the follow-up step prints an error line and a summary line instead, naming the artifact that holds the findings; read the upload step's log for the reason. That case fails only the DAST run, never a release or the other scanners. Code scanning accepts only repository files as locations: the ZAP result for each rule points at `infra/security/config.yaml`, line 1, and the tested addresses are in the message. The first accepted run opens alerts for the existing ZAP findings.
 
 ## Image operations
 

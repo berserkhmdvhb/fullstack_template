@@ -315,11 +315,19 @@ jobs:
         with:
           sarif_file: ${{ env.SEC_OUTPUT_DIR }}/grype/${{ matrix.id }}.image.vuln.sarif.json
           category: grype-${{ matrix.id }}-${{ matrix.slug }}
-      - name: Warn when code scanning is unavailable
+      - name: Report a code scanning upload that failed
         if: always() && steps.sarif.outcome == 'failure'
+        env:
+          SARIF_ID: ${{ steps.sarif.outputs.sarif-id }}
         run: |
-          echo "::warning::code scanning is not available for ${IMAGE_ID} (${SLUG}); the findings are in the grype-${IMAGE_ID}.${SLUG} artifact"
-          echo "- SARIF upload skipped: code scanning not available; see the grype-${IMAGE_ID}.${SLUG} artifact" >> "$GITHUB_STEP_SUMMARY"
+          # An id means GitHub took the upload and then refused or could not process it; no id means the upload was not possible.
+          if [[ -n "$SARIF_ID" ]]; then
+            echo "::error::code scanning did not accept the grype (${IMAGE_ID}, ${SLUG}) SARIF file; the findings are in the grype-${IMAGE_ID}.${SLUG} artifact, read the upload step's log"
+            echo "- SARIF upload refused: code scanning did not accept the file; the findings are in the grype-${IMAGE_ID}.${SLUG} artifact, read the upload step's log" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::code scanning is not available for ${IMAGE_ID} (${SLUG}); the findings are in the grype-${IMAGE_ID}.${SLUG} artifact"
+            echo "- SARIF upload skipped: code scanning not available; see the grype-${IMAGE_ID}.${SLUG} artifact" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Upload the grype reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
