@@ -29,7 +29,9 @@
 # (or under the never-resolving domain `invalid` when PREVIEW_DOMAIN is unset). With
 # PREVIEW_DOMAIN the smoke test also runs through the public URL https://<release>.<PREVIEW_DOMAIN>,
 # with the Cloudflare Access service token (CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET, both required
-# then) as headers from a file, never on a command line; the URL goes to GITHUB_OUTPUT as `url`.
+# then) as headers from a file, never on a command line; the URL goes to GITHUB_OUTPUT as `url` only with
+# PREVIEW_URL_PUBLIC=true (preview.yml sets it when PREVIEW_DOMAIN is a variable: a secret domain stays out
+# of the public deployments page).
 # Dev, qa and production: with EDGE_DOMAIN (a GitHub environment variable; the zone of that environment's
 # hostname) the one host is composed here, <SERVICE_NAME>.<EDGE_DOMAIN> for production and
 # <SERVICE_NAME>-<DEPLOY_ENV>.<EDGE_DOMAIN> for dev and qa, so the committed values keep their placeholder
@@ -40,6 +42,9 @@
 # part for production, as for the root host), or one lower-case DNS label gives <label>.<EDGE_DOMAIN>; it needs
 # EDGE_DOMAIN and may not equal the root host (scripts/ci/edge-api-host-lib.sh). On a preview only `true` is
 # accepted, and composes <SERVICE_NAME>-api-pr-<N>.<PREVIEW_DOMAIN>, one host per pull request.
+# EDGE_MODE, TRUSTED_PROXY_CIDRS, TRUST_CF_CONNECTING_IP and SECRET_STORE_NAME (all optional, empty by default,
+# dev, qa and production only) become one generated values file after values.<env>.yaml
+# (scripts/ci/deploy-settings-lib.sh); empty, the committed values decide.
 # PREVIEW_PR is refused with dev, qa and production; the test-only kind seam takes it too (the same
 # release and namespace names, the kind values instead of values.preview.yaml).
 set -Eeuo pipefail
@@ -49,6 +54,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 source "$ROOT/scripts/ci/migration-job-lib.sh"
 # shellcheck source=/dev/null
 source "$ROOT/scripts/ci/edge-api-host-lib.sh"
+# shellcheck source=/dev/null
+source "$ROOT/scripts/ci/deploy-settings-lib.sh"
 fail() { echo "::error::$*" >&2; exit 1; }
 
 for v in SERVICE_NAME DEPLOY_ENV CHART_DIR DEPLOY_IMAGES DIGESTS IMAGE_TAG HELM_TIMEOUT BACKEND_PORT API_VERSION; do
@@ -93,6 +100,11 @@ if [[ -n "$PREVIEW_PR" ]]; then
     PUBLIC_URL="https://${RELEASE}.${domain}"
   fi
 fi
+if [[ -z "$PREVIEW_PR" && "$DEPLOY_ENV" != kind ]]; then
+  rm -f "$WORK_DIR/deploy-settings.json"
+  deploy_settings_values "$WORK_DIR/deploy-settings.json" || exit 1
+  [[ ! -e "$WORK_DIR/deploy-settings.json" ]] || env_values+=(-f "$WORK_DIR/deploy-settings.json")
+fi
 if [[ -z "$PREVIEW_PR" && -n "${EDGE_DOMAIN:-}" && "$DEPLOY_ENV" != kind ]]; then
   [[ "$EDGE_DOMAIN" =~ ^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\.)*[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$ ]] ||
     fail "EDGE_DOMAIN must be a lower-case DNS name"
@@ -136,6 +148,13 @@ jq -n --argjson m "$matrix" --argjson d "$DIGESTS" --arg tag "$IMAGE_TAG" '
 discovery_values=("${env_values[@]}" -f "$VALUES")
 release_values=("${discovery_values[@]}" --set guards.rejectPlaceholders=true)
 manifest="$(helm template "$RELEASE" "$CHART_DIR" "${discovery_values[@]}" --namespace "$NAMESPACE")" || fail "cannot render ${RELEASE} for ${DEPLOY_ENV}"
+# A mode other than tunnel with CF-Connecting-IP still trusted: whatever sets it (a committed value or
+# TRUST_CF_CONNECTING_IP), the render decides, so it is read from the render, not from the settings. Every
+# spelling the backend reads as true counts (1, on, t, true, y, yes, any case), as validate-values.yaml does.
+if [[ -z "$PREVIEW_PR" && "$DEPLOY_ENV" != kind && -n "${EDGE_MODE:-}" && "$EDGE_MODE" != tunnel ]] &&
+  grep -Eiq '^[[:space:]]*TRUST_CF_CONNECTING_IP:[[:space:]]*["'"'"']?(1|on|t|true|y|yes)["'"'"']?[[:space:]]*$' <<<"$manifest"; then
+  fail "EDGE_MODE is not tunnel but the render still has TRUST_CF_CONNECTING_IP true; set TRUST_CF_CONNECTING_IP to false"
+fi
 # An image is used when a rendered container runs its repository, by tag or by digest (a values file
 # may already hold one, such as the placeholder), whatever the component label; its component is
 # checked when a Pod carries the id as label.
@@ -206,7 +225,7 @@ if (( helm_rc != 0 )); then
 fi
 helm history "$RELEASE" -n "$NAMESPACE" --max 5
 # A preview's public URL, for the deployment record (preview.yml's environment url).
-[[ -z "$PUBLIC_URL" ]] || echo "url=${PUBLIC_URL}" >> "${GITHUB_OUTPUT:-/dev/null}"
+[[ -z "$PUBLIC_URL" || "${PREVIEW_URL_PUBLIC:-}" != true ]] || echo "url=${PUBLIC_URL}" >> "${GITHUB_OUTPUT:-/dev/null}"
 
 # 4. verify and smoke
 checks() {

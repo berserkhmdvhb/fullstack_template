@@ -11,8 +11,9 @@
 #
 # Env: DRIFT_ENV (dev|qa|production) DEPLOYED_DIR (a checkout of the deployed commit) DEPLOYED_REF
 # (main or the v* tag) DEPLOYED_SHA DIGESTS (JSON of <ID>_IMAGE_DIGEST) SERVICE_NAME PYTHON (with
-# PyYAML) OUT (the render file); WORK_DIR (RUNNER_TEMP). EDGE_DOMAIN and EDGE_API_HOST (optional) go through
-# to the deployed commit's deploy-env.sh, which composes the hosts (scripts/ci/edge-api-host-lib.sh).
+# PyYAML) OUT (the render file); WORK_DIR (RUNNER_TEMP). EDGE_DOMAIN and EDGE_API_HOST (hosts,
+# scripts/ci/edge-api-host-lib.sh) and EDGE_MODE, TRUSTED_PROXY_CIDRS, TRUST_CF_CONNECTING_IP and SECRET_STORE_NAME
+# (scripts/ci/deploy-settings-lib.sh), all optional, go through to the deployed commit's deploy-env.sh.
 # A deployed commit whose deploy-env.sh predates DEPLOY_RENDER_ONLY is not rendered: the script says so
 # and writes `rendered=false` to GITHUB_OUTPUT (`rendered=true` otherwise).
 set -Eeuo pipefail

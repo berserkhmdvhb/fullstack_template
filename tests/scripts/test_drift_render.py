@@ -23,6 +23,7 @@ COPY = (
     "scripts/ci/deploy-env.sh",
     "scripts/ci/migration-job-lib.sh",
     "scripts/ci/edge-api-host-lib.sh",
+    "scripts/ci/deploy-settings-lib.sh",
     ".github/workflows/deploy.yml",
     ".github/scripts/container_matrix.py",
     ".github/container-images.yml",
@@ -136,7 +137,8 @@ def test_a_bad_api_host_fails_the_drift_render(tmp_path: Path) -> None:
     repo, sha = _deployed(tmp_path)
     done = _run(tmp_path, repo, sha, EDGE_DOMAIN="lab.example.org", EDGE_API_HOST="api.v2")
     assert done.returncode == 1
-    assert "EDGE_API_HOST='api.v2' is not accepted" in done.stderr
+    assert "EDGE_API_HOST is not accepted" in done.stderr
+    assert "api.v2" not in done.stdout + done.stderr
     assert not (tmp_path / "render.yaml").exists()
 
 
@@ -164,3 +166,69 @@ def test_bad_inputs_are_refused(tmp_path: Path, change: dict[str, str], message:
     assert done.returncode == 1
     assert message in done.stderr
     assert not (tmp_path / "render.yaml").exists()
+
+
+SETTINGS = {
+    "EDGE_MODE": "gateway",
+    "TRUSTED_PROXY_CIDRS": "10.8.0.0/14",
+    "TRUST_CF_CONNECTING_IP": "false",
+    "SECRET_STORE_NAME": "store-dev",
+}
+
+
+def _docs(tmp_path: Path) -> list[dict[str, Any]]:
+    return [d for d in yaml.safe_load_all((tmp_path / "render.yaml").read_text()) if d]
+
+
+def test_the_deploy_settings_reach_the_deployed_commits_deploy_path(tmp_path: Path) -> None:
+    repo, sha = _deployed(tmp_path)
+    done = _run(tmp_path, repo, sha, **SETTINGS)
+    assert done.returncode == 0, done.stdout + done.stderr
+    generated = json.loads((tmp_path / "drift-dev" / "deploy-settings.json").read_text())
+    assert generated["secrets"]["externalSecret"]["secretStoreRef"]["name"] == "store-dev"
+    docs = _docs(tmp_path)
+    config = next(d for d in docs if d["kind"] == "ConfigMap" and "ALLOWED_HOSTS" in d["data"])
+    assert config["data"]["TRUSTED_PROXY_CIDRS"] == "10.8.0.0/14"
+    assert config["data"]["TRUST_CF_CONNECTING_IP"] == "false"
+    stores = [d for d in docs if d["kind"] == "ExternalSecret"]
+    assert stores
+    assert {d["spec"]["secretStoreRef"]["name"] for d in stores} == {"store-dev"}
+
+
+def test_empty_settings_render_byte_identically_to_none(tmp_path: Path) -> None:
+    repo, sha = _deployed(tmp_path)
+    first = tmp_path / "a"
+    second = tmp_path / "b"
+    for out, extra in ((first, {}), (second, dict.fromkeys(SETTINGS, ""))):
+        out.mkdir()
+        done = _run(out, repo, sha, **extra)
+        assert done.returncode == 0, done.stdout + done.stderr
+    assert (first / "render.yaml").read_bytes() == (second / "render.yaml").read_bytes()
+    assert not (second / "drift-dev" / "deploy-settings.json").exists()
+
+
+def test_a_bad_setting_fails_the_drift_render_without_printing_it(tmp_path: Path) -> None:
+    repo, sha = _deployed(tmp_path)
+    done = _run(tmp_path, repo, sha, TRUSTED_PROXY_CIDRS="203.0.113.7/8")
+    assert done.returncode == 1
+    assert "TRUSTED_PROXY_CIDRS" in done.stderr
+    assert "203.0.113" not in done.stdout + done.stderr
+    assert not (tmp_path / "render.yaml").exists()
+
+
+def test_a_mode_other_than_tunnel_is_refused_while_the_render_trusts_cf_connecting_ip(
+    tmp_path: Path,
+) -> None:
+    repo, sha = _deployed(tmp_path)
+    values = repo / "charts" / "your-service-name" / "values.dev.yaml"
+    committed = {"config": {"TRUST_CF_CONNECTING_IP": "true", "TRUSTED_PROXY_CIDRS": "10.8.0.0/14"}}
+    values.write_text(yaml.safe_dump(_merge(yaml.safe_load(values.read_text()), committed)))
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "trusting")
+    sha = _git(repo, "rev-parse", "HEAD")
+    done = _run(tmp_path, repo, sha, EDGE_MODE="gateway")
+    assert done.returncode == 1
+    assert "TRUST_CF_CONNECTING_IP" in done.stderr
+    assert not (tmp_path / "render.yaml").exists()
+    ok = _run(tmp_path, repo, sha, EDGE_MODE="gateway", TRUST_CF_CONNECTING_IP="false")
+    assert ok.returncode == 0, ok.stdout + ok.stderr

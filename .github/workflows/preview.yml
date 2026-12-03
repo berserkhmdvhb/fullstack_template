@@ -13,7 +13,8 @@ name: Preview
 # Environment `preview`: the cluster variables of deploy.yml (DEPLOY_MODE, GCP_WIF_PROVIDER,
 # GCP_DEPLOYER_SA, GCP_PROJECT_ID, GKE_CLUSTER, GKE_LOCATION; the secret KUBECONFIG_B64), PREVIEW_DOMAIN
 # (optional: the public hostnames, see scripts/ci/deploy-env.sh) and, with it, the Access service
-# token secrets CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET.
+# token secrets CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET. The identifying values may be environment
+# secrets too (secrets.X || vars.X); with PREVIEW_DOMAIN a secret, the deployment record has no URL.
 on:
   pull_request:
     types: [labeled, unlabeled, synchronize, reopened, closed]
@@ -111,14 +112,20 @@ jobs:
         run: |
           scripts/tools.sh install helm4 kubectl
           echo "$PWD/.tools/bin" >> "$GITHUB_PATH"
+      - name: Mask values derived from secrets
+        env:
+          GCP_WIF_PROVIDER: ${{ secrets.GCP_WIF_PROVIDER }}
+          GCP_DEPLOYER_SA: ${{ secrets.GCP_DEPLOYER_SA }}
+          GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+        run: bash scripts/ci/mask-derived.sh
       - uses: ./.github/actions/cluster-access
         with:
           mode: ${{ vars.DEPLOY_MODE || 'gke' }}
-          wif_provider: ${{ vars.GCP_WIF_PROVIDER }}
-          service_account: ${{ vars.GCP_DEPLOYER_SA }}
-          project_id: ${{ vars.GCP_PROJECT_ID }}
-          cluster_name: ${{ vars.GKE_CLUSTER }}
-          location: ${{ vars.GKE_LOCATION }}
+          wif_provider: ${{ secrets.GCP_WIF_PROVIDER || vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_DEPLOYER_SA || vars.GCP_DEPLOYER_SA }}
+          project_id: ${{ secrets.GCP_PROJECT_ID || vars.GCP_PROJECT_ID }}
+          cluster_name: ${{ secrets.GKE_CLUSTER || vars.GKE_CLUSTER }}
+          location: ${{ secrets.GKE_LOCATION || vars.GKE_LOCATION }}
           kubeconfig_b64: ${{ secrets.KUBECONFIG_B64 }}
       # container_matrix.py imports PyYAML; this job has no setup-python, so a hashed venv supplies it.
       - name: Install PyYAML for the matrix helper
@@ -131,7 +138,8 @@ jobs:
         id: deploy
         env:
           MATRIX_CMD: ${{ runner.temp }}/pyyaml/bin/python ${{ github.workspace }}/.github/scripts/container_matrix.py
-          PREVIEW_DOMAIN: ${{ vars.PREVIEW_DOMAIN }}
+          PREVIEW_DOMAIN: ${{ secrets.PREVIEW_DOMAIN || vars.PREVIEW_DOMAIN }}
+          PREVIEW_URL_PUBLIC: ${{ secrets.PREVIEW_DOMAIN == '' }}
           EDGE_API_HOST: ${{ vars.EDGE_API_HOST }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
@@ -141,7 +149,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: smoke-preview-pr-${{ github.event.pull_request.number }}
-          path: ${{ runner.temp }}/smoke-preview*.xml
+          path: ${{ runner.temp }}/smoke-preview${{ secrets.PREVIEW_DOMAIN == '' && '*' || '' }}.xml
           if-no-files-found: ignore
           retention-days: 7
       - name: Remove the kubeconfig
@@ -199,14 +207,20 @@ jobs:
         run: |
           scripts/tools.sh install helm4 kubectl
           echo "$PWD/.tools/bin" >> "$GITHUB_PATH"
+      - name: Mask values derived from secrets
+        env:
+          GCP_WIF_PROVIDER: ${{ secrets.GCP_WIF_PROVIDER }}
+          GCP_DEPLOYER_SA: ${{ secrets.GCP_DEPLOYER_SA }}
+          GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+        run: bash scripts/ci/mask-derived.sh
       - uses: ./.github/actions/cluster-access
         with:
           mode: ${{ vars.DEPLOY_MODE || 'gke' }}
-          wif_provider: ${{ vars.GCP_WIF_PROVIDER }}
-          service_account: ${{ vars.GCP_DEPLOYER_SA }}
-          project_id: ${{ vars.GCP_PROJECT_ID }}
-          cluster_name: ${{ vars.GKE_CLUSTER }}
-          location: ${{ vars.GKE_LOCATION }}
+          wif_provider: ${{ secrets.GCP_WIF_PROVIDER || vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_DEPLOYER_SA || vars.GCP_DEPLOYER_SA }}
+          project_id: ${{ secrets.GCP_PROJECT_ID || vars.GCP_PROJECT_ID }}
+          cluster_name: ${{ secrets.GKE_CLUSTER || vars.GKE_CLUSTER }}
+          location: ${{ secrets.GKE_LOCATION || vars.GKE_LOCATION }}
           kubeconfig_b64: ${{ secrets.KUBECONFIG_B64 }}
       - name: Uninstall the release
         run: bash scripts/ci/preview-cleanup.sh --pr "${PREVIEW_PR}"
@@ -263,14 +277,20 @@ jobs:
         run: |
           scripts/tools.sh install helm4 kubectl
           echo "$PWD/.tools/bin" >> "$GITHUB_PATH"
+      - name: Mask values derived from secrets
+        env:
+          GCP_WIF_PROVIDER: ${{ secrets.GCP_WIF_PROVIDER }}
+          GCP_DEPLOYER_SA: ${{ secrets.GCP_DEPLOYER_SA }}
+          GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+        run: bash scripts/ci/mask-derived.sh
       - uses: ./.github/actions/cluster-access
         with:
           mode: ${{ vars.DEPLOY_MODE || 'gke' }}
-          wif_provider: ${{ vars.GCP_WIF_PROVIDER }}
-          service_account: ${{ vars.GCP_DEPLOYER_SA }}
-          project_id: ${{ vars.GCP_PROJECT_ID }}
-          cluster_name: ${{ vars.GKE_CLUSTER }}
-          location: ${{ vars.GKE_LOCATION }}
+          wif_provider: ${{ secrets.GCP_WIF_PROVIDER || vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_DEPLOYER_SA || vars.GCP_DEPLOYER_SA }}
+          project_id: ${{ secrets.GCP_PROJECT_ID || vars.GCP_PROJECT_ID }}
+          cluster_name: ${{ secrets.GKE_CLUSTER || vars.GKE_CLUSTER }}
+          location: ${{ secrets.GKE_LOCATION || vars.GKE_LOCATION }}
           kubeconfig_b64: ${{ secrets.KUBECONFIG_B64 }}
       - name: Remove closed and expired previews
         run: bash scripts/ci/preview-cleanup.sh --sweep

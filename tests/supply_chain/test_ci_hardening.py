@@ -77,6 +77,25 @@ def variants(prefix: str) -> list[tuple[str, str]]:
 
 
 ISOLATION = "image-push-isolation"
+DEPLOY_REFUSALS = (
+    "fail-deploy-caller-inherit",
+    "fail-deploy-caller-other-name",
+    "fail-deploy-caller-renamed",
+    "fail-deploy-caller-composed",
+    "fail-deploy-caller-fallback",
+    "fail-deploy-other-caller",
+    "fail-deploy-other-callee",
+    "fail-deploy-caller-with-secret",
+    "fail-deploy-callee-missing",
+    "fail-deploy-callee-undeclared",
+    "fail-deploy-callee-no-environment",
+    "fail-deploy-caller-upper-composed",
+    "fail-deploy-callee-mixed-case-read",
+    "fail-deploy-callee-env-empty",
+    "fail-deploy-callee-env-expression",
+    "fail-deploy-callee-env-name-expression",
+    "fail-deploy-callee-env-no-name",
+)
 
 # What each fail fixture must report, and nothing else; the default is the directory's check.
 EXPECTED: dict[tuple[str, str], set[str]] = {
@@ -372,6 +391,32 @@ def test_pyyaml_lock_matches_every_other_pyyaml_pin() -> None:
         other = block(path.read_text())
         if other is not None:
             assert other == lock, path.name
+
+
+def test_the_deploy_caller_exemption_is_narrow_and_each_refusal_names_environment_for_secrets(
+    tmp_path: Path,
+) -> None:
+    ok = staged(FIXTURES / "environment-for-secrets" / "pass-deploy-caller", tmp_path)
+    assert run_lint(ok).returncode == 0, run_lint(ok).stdout
+    refused = sorted(
+        d.name
+        for d in (FIXTURES / "environment-for-secrets").iterdir()
+        if d.name.startswith("fail-deploy-")
+    )
+    assert len(refused) == len(DEPLOY_REFUSALS)
+    assert set(refused) == set(DEPLOY_REFUSALS)
+
+
+def test_the_deploy_callee_environment_must_be_a_literal_name(tmp_path: Path) -> None:
+    ok = staged(FIXTURES / "environment-for-secrets" / "pass-deploy-caller-env-mapping", tmp_path)
+    assert run_lint(ok).returncode == 0, run_lint(ok).stdout
+    for name in DEPLOY_REFUSALS:
+        if "-env-" in name:
+            root = staged(FIXTURES / "environment-for-secrets" / name, tmp_path / name)
+            out = run_lint(root).stdout
+            assert "environment-for-secrets job deploy needs a literal environment name" in out, (
+                name
+            )
 
 
 def test_only_the_sign_attest_job_is_exempt_from_the_environment_rule() -> None:

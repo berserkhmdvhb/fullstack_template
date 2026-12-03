@@ -593,6 +593,24 @@ ENVF
   [[ "$output" == *"DRY-RUN POST /repos/o/r/environments/dev/variables"$'\n''{"name":"EDGE_API_HOST","value":"true"}'* ]]
 }
 
+@test "the four deploy settings are environment variables, set from the vars-file" {
+  printf 'ENV_dev_EDGE_MODE=tunnel\nENV_dev_TRUSTED_PROXY_CIDRS=10.0.0.0/8\nENV_qa_TRUST_CF_CONNECTING_IP=false\nENV_production_SECRET_STORE_NAME=store-prod\n' >> "$VARS"
+  run "$SCRIPT" --repo o/r --vars-file "$VARS"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"DRY-RUN POST /repos/o/r/environments/dev/variables"$'\n''{"name":"EDGE_MODE","value":"tunnel"}'* ]]
+  [[ "$output" == *"DRY-RUN POST /repos/o/r/environments/dev/variables"$'\n''{"name":"TRUSTED_PROXY_CIDRS","value":"10.0.0.0/8"}'* ]]
+  [[ "$output" == *"DRY-RUN POST /repos/o/r/environments/qa/variables"$'\n''{"name":"TRUST_CF_CONNECTING_IP","value":"false"}'* ]]
+  [[ "$output" == *"DRY-RUN POST /repos/o/r/environments/production/variables"$'\n''{"name":"SECRET_STORE_NAME","value":"store-prod"}'* ]]
+}
+
+@test "the printed secrets list names the identifying values that can be secrets instead" {
+  run "$SCRIPT" --repo o/r --vars-file "$VARS"
+  [ "$status" -eq 0 ]
+  for n in GCP_WIF_PROVIDER GCP_DEPLOYER_SA GCP_PROJECT_ID GKE_CLUSTER GKE_LOCATION EDGE_DOMAIN TRUSTED_PROXY_CIDRS DRIFT_WIF_PROVIDER DRIFT_SA PREVIEW_DOMAIN; do
+    [[ "$output" == *"$n"* ]]
+  done
+}
+
 @test "an unknown ENV_production_ name is refused" {
   echo 'ENV_production_GKE_CLUSTR=apps-prod' >> "$VARS"
   run "$SCRIPT" --repo o/r --vars-file "$VARS"

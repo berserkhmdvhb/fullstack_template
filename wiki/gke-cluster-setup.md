@@ -1085,7 +1085,14 @@ Both lines end with `yes no no no no`.
 
 #### 4. The GitHub environments and their variables
 
-Create the environments `drift-dev`, `drift-qa` and `drift-production` (**Settings → Environments → New environment**; the settings script doesn't, as with `preview`): **no required reviewers**, so the weekly run never waits, and deployment branches limited to `main`, the one ref the providers admit. Give each its own variables: the two below, `EDGE_DOMAIN` and, when the environment sets it, `EDGE_API_HOST`, copied from the environment it checks (the drift render refuses the placeholder host, and without `EDGE_API_HOST` it renders no `api` host, so it reports the host's route and `ALLOWED_HOSTS` as drift every week). The cluster variables (`GCP_PROJECT_ID`, `GKE_CLUSTER`, `GKE_LOCATION`) come from the repository. With the GitHub CLI:
+Create the environments `drift-dev`, `drift-qa` and `drift-production` (**Settings → Environments → New environment**; the settings script doesn't, as with `preview`): **no required reviewers**, so the weekly run never waits, and deployment branches limited to `main`, the one ref the providers admit. Each needs its own copy of what the render and the login read:
+
+- `DRIFT_WIF_PROVIDER` and `DRIFT_SA`, set below as variables. On a public repository, make either an environment secret instead (`gh secret set NAME --env drift-<env>`); the workflow reads `secrets.NAME || vars.NAME` ([Platform Setup](./platform-setup.md#secret-or-variable)).
+- The values the deploy of the environment it checks renders with: `EDGE_DOMAIN`, `EDGE_API_HOST`, `EDGE_MODE`, `TRUSTED_PROXY_CIDRS`, `TRUST_CF_CONNECTING_IP` and `SECRET_STORE_NAME`. The block copies each one that is a variable and lists the rest. **A value that is a secret in `<env>` cannot be read back, and a secret of `<env>` is not visible to `drift-<env>`**: set it again as a secret there (`gh secret set NAME --env drift-<env>`), for `EDGE_DOMAIN` and `TRUSTED_PROXY_CIDRS`; the other four are variables only.
+- Without `EDGE_DOMAIN` or, where the store is named by `SECRET_STORE_NAME`, without that, the render refuses the placeholder and the `Drift (<env>)` job **fails**. `TRUST_CF_CONNECTING_IP=true` without `TRUSTED_PROXY_CIDRS` and `EDGE_MODE=tunnel`, or a non-tunnel `EDGE_MODE` while the render still trusts `CF-Connecting-IP`, also fails the job. Without `EDGE_API_HOST`, `EDGE_MODE`, `TRUSTED_PROXY_CIDRS` or `TRUST_CF_CONNECTING_IP` it renders the committed values, and reports the differences (the `api` host's route and `ALLOWED_HOSTS`, the edge, the client-IP settings) every week.
+- The cluster values (`GCP_PROJECT_ID`, `GKE_CLUSTER`, `GKE_LOCATION`) come from the repository variables, which `drift-<env>` inherits. If you made them environment secrets on `dev`, `qa` and `production`, set them as secrets on `drift-<env>` too (the login fails without them), and if production has its own project, see below.
+
+With the GitHub CLI:
 
 ```bash
 for env in dev qa production; do
@@ -1095,16 +1102,14 @@ for env in dev qa production; do
   gh variable set DRIFT_WIF_PROVIDER --env "drift-${env}" -R "${GH_REPO}" \
     --body "projects/${PROJECT_NUMBER}/locations/global/workloadIdentityPools/github/providers/github-oidc-drift-${env}"
   gh variable set DRIFT_SA --env "drift-${env}" -R "${GH_REPO}" --body "gh-drift-${env}@${PROJECT_ID}.iam.gserviceaccount.com"
-  edge_domain="$(gh variable get EDGE_DOMAIN --env "${env}" -R "${GH_REPO}" 2>/dev/null)"
-  if [[ -n "${edge_domain}" ]]; then
-    gh variable set EDGE_DOMAIN --env "drift-${env}" -R "${GH_REPO}" --body "${edge_domain}"
-  else
-    printf '%s has no EDGE_DOMAIN: set it, then set the same value on drift-%s\n' "${env}" "${env}"
-  fi
-  edge_api_host="$(gh variable get EDGE_API_HOST --env "${env}" -R "${GH_REPO}" 2>/dev/null)"
-  if [[ -n "${edge_api_host}" ]]; then
-    gh variable set EDGE_API_HOST --env "drift-${env}" -R "${GH_REPO}" --body "${edge_api_host}"
-  fi
+  for name in EDGE_DOMAIN EDGE_API_HOST EDGE_MODE TRUSTED_PROXY_CIDRS TRUST_CF_CONNECTING_IP SECRET_STORE_NAME; do
+    value="$(gh variable get "${name}" --env "${env}" -R "${GH_REPO}" 2>/dev/null || true)"
+    if [[ -n "${value}" ]]; then
+      gh variable set "${name}" --env "drift-${env}" -R "${GH_REPO}" --body "${value}"
+    else
+      printf '%s has no variable %s: if it is a secret or unset, set the same on drift-%s\n' "${env}" "${name}" "${env}"
+    fi
+  done
 done
 gh variable set DRIFT_ENABLED -R "${GH_REPO}" --body true
 ```
@@ -1143,7 +1148,7 @@ For the cluster, set these in GitHub, **per environment** (**Settings → Enviro
 - `GCP_DEPLOYER_SA`: `gh-deployer-<env>@<PROJECT_ID>.iam.gserviceaccount.com`, **different** in each;
 - `GCP_PROJECT_ID`, `GKE_CLUSTER` and `GKE_LOCATION`: set once as repository variables, and override per environment only if an environment uses another cluster, or another project ([2.4](#24-production-in-its-own-project): then `GCP_WIF_PROVIDER` and `GCP_DEPLOYER_SA` differ for that environment too).
 
-None of them is secret. To print the values from your terminal:
+None of them gives access by itself, so they can be variables. On a public repository, where the logs are public, make any of `GCP_WIF_PROVIDER`, `GCP_DEPLOYER_SA`, `GCP_PROJECT_ID`, `GKE_CLUSTER` and `GKE_LOCATION` an environment secret of the same name instead (`gh secret set NAME --env ENVIRONMENT`): the workflows read `secrets.NAME || vars.NAME` ([Platform Setup](./platform-setup.md#secret-or-variable)). To print the values from your terminal:
 
 ```bash
 source "${GKE_SETUP_ENV}"
@@ -1341,7 +1346,7 @@ for ns in "${SERVICE_NAME}-dev" "${SERVICE_NAME}-dev-db" "${SERVICE_NAME}-qa" "$
 done
 ```
 
-Then name the store in each environment's values: in `charts/your-service-name/values.dev.yaml`, `values.qa.yaml` and `values.production.yaml`, replace the placeholder `name: your-secret-store` under `secrets.externalSecret.secretStoreRef` with `secret-manager`. The deploy refuses the placeholder.
+Then name the store in each environment's values: in `charts/your-service-name/values.dev.yaml`, `values.qa.yaml` and `values.production.yaml`, replace the placeholder `name: your-secret-store` under `secrets.externalSecret.secretStoreRef` with `secret-manager`. The deploy refuses the placeholder. A public copy that commits no store name sets the environment variable `SECRET_STORE_NAME` to `secret-manager` instead (per environment, and on `drift-<env>`); empty, the committed value decides.
 
 **Check:**
 

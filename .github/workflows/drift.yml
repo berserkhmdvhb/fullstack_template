@@ -8,7 +8,7 @@ name: Live drift
 # collecting fails (the GitHub API, the render or a read the drift identity is refused).
 # Three jobs, each with its own grant: collect reads the GitHub API, drift reads the cluster as the
 # environment's read-only drift identity (GitHub environment drift-<env>, its variables
-# DRIFT_WIF_PROVIDER and DRIFT_SA; wiki/gke-cluster-setup.md), report writes issues and has no
+# DRIFT_WIF_PROVIDER and DRIFT_SA, each a secret or a variable; wiki/gke-cluster-setup.md), report writes issues and has no
 # cluster access. Off unless the repository variable DRIFT_ENABLED is 'true' (collect says so); with it
 # on, an environment without those variables says so and skips.
 on:
@@ -93,8 +93,8 @@ jobs:
       - name: Say whether this environment is checked
         id: gate
         env:
-          DRIFT_WIF_PROVIDER: ${{ vars.DRIFT_WIF_PROVIDER }}
-          DRIFT_SA: ${{ vars.DRIFT_SA }}
+          DRIFT_WIF_PROVIDER: ${{ secrets.DRIFT_WIF_PROVIDER || vars.DRIFT_WIF_PROVIDER }}
+          DRIFT_SA: ${{ secrets.DRIFT_SA || vars.DRIFT_SA }}
           DEPLOYED: ${{ toJSON(fromJSON(needs.collect.outputs.deployments)[matrix.environment]) }}
           ENVIRONMENT: ${{ matrix.environment }}
           REF: ${{ github.ref }}
@@ -129,6 +129,15 @@ jobs:
           ref: ${{ fromJSON(needs.collect.outputs.deployments)[matrix.environment].sha }}
           path: deployed
           persist-credentials: false
+      - name: Mask values derived from secrets
+        if: steps.gate.outputs.run == 'true'
+        env:
+          GCP_WIF_PROVIDER: ${{ secrets.GCP_WIF_PROVIDER }}
+          DRIFT_WIF_PROVIDER: ${{ secrets.DRIFT_WIF_PROVIDER }}
+          DRIFT_SA: ${{ secrets.DRIFT_SA }}
+          GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+          TRUSTED_PROXY_CIDRS: ${{ secrets.TRUSTED_PROXY_CIDRS }}
+        run: bash scripts/ci/mask-derived.sh
       - name: Install the pinned Helm and kubectl
         if: steps.gate.outputs.run == 'true'
         run: |
@@ -150,8 +159,12 @@ jobs:
           DEPLOYED_SHA: ${{ fromJSON(needs.collect.outputs.deployments)[matrix.environment].sha }}
           DIGESTS: ${{ toJSON(fromJSON(needs.collect.outputs.deployments)[matrix.environment].digests) }}
           SERVICE_NAME: ${{ vars.SERVICE_NAME || 'your-service-name' }}
-          EDGE_DOMAIN: ${{ vars.EDGE_DOMAIN }}
+          EDGE_DOMAIN: ${{ secrets.EDGE_DOMAIN || vars.EDGE_DOMAIN }}
           EDGE_API_HOST: ${{ vars.EDGE_API_HOST }}
+          EDGE_MODE: ${{ vars.EDGE_MODE }}
+          TRUSTED_PROXY_CIDRS: ${{ secrets.TRUSTED_PROXY_CIDRS || vars.TRUSTED_PROXY_CIDRS }}
+          TRUST_CF_CONNECTING_IP: ${{ vars.TRUST_CF_CONNECTING_IP }}
+          SECRET_STORE_NAME: ${{ vars.SECRET_STORE_NAME }}
           PYTHON: ${{ runner.temp }}/pyyaml/bin/python
           OUT: ${{ runner.temp }}/render.yaml
         run: bash scripts/ci/drift-render.sh
@@ -160,11 +173,11 @@ jobs:
         uses: ./.github/actions/cluster-access
         with:
           mode: gke
-          wif_provider: ${{ vars.DRIFT_WIF_PROVIDER }}
-          service_account: ${{ vars.DRIFT_SA }}
-          project_id: ${{ vars.GCP_PROJECT_ID }}
-          cluster_name: ${{ vars.GKE_CLUSTER }}
-          location: ${{ vars.GKE_LOCATION }}
+          wif_provider: ${{ secrets.DRIFT_WIF_PROVIDER || vars.DRIFT_WIF_PROVIDER }}
+          service_account: ${{ secrets.DRIFT_SA || vars.DRIFT_SA }}
+          project_id: ${{ secrets.GCP_PROJECT_ID || vars.GCP_PROJECT_ID }}
+          cluster_name: ${{ secrets.GKE_CLUSTER || vars.GKE_CLUSTER }}
+          location: ${{ secrets.GKE_LOCATION || vars.GKE_LOCATION }}
       - name: Compare with the cluster
         if: steps.gate.outputs.run == 'true' && steps.render.outputs.rendered == 'true'
         env:

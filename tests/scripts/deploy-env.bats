@@ -31,6 +31,8 @@ case "$1" in
          c="${e%%=*}" i="${e#*=}"
          printf -- '---\nkind: Deployment\nmetadata:\n  name: svc-%s\n  labels:\n    app.kubernetes.io/name: '"${STUB_NAME-svc-chart}"'\n    app.kubernetes.io/instance: %s\n    app.kubernetes.io/component: %s\nspec:\n  template:\n    spec:\n      containers:\n        - name: %s\n          image: ghcr.io/o/r/%s%s\n' "$c" "$rel" "$c" "$c" "$i" "$ref"
        done
+       # STUB_TRUST_CF: a ConfigMap whose TRUST_CF_CONNECTING_IP is that value, as the committed values render it.
+       [[ -z "${STUB_TRUST_CF-}" ]] || printf -- '---\nkind: ConfigMap\nmetadata:\n  name: svc-config\ndata:\n  TRUST_CF_CONNECTING_IP: "%s"\n' "$STUB_TRUST_CF"
        # STUB_EXTRA_NAME: one more Deployment of this release under another app.kubernetes.io/name.
        [[ -z "${STUB_EXTRA_NAME-}" ]] || printf -- '---\nkind: Deployment\nmetadata:\n  name: svc-extra\n  labels:\n    app.kubernetes.io/name: %s\n    app.kubernetes.io/instance: %s\n' "$STUB_EXTRA_NAME" "$rel" ;;
 esac
@@ -394,7 +396,7 @@ STUB
 
 @test "preview with PREVIEW_DOMAIN: the public hosts, the URL output, and the smoke through Access from a private header file" {
   export GITHUB_OUTPUT="$BATS_TEST_TMPDIR/out"
-  DEPLOY_ENV=preview PREVIEW_PR=7 PREVIEW_DOMAIN=preview.example.org \
+  DEPLOY_ENV=preview PREVIEW_PR=7 PREVIEW_DOMAIN=preview.example.org PREVIEW_URL_PUBLIC=true \
     CF_ACCESS_CLIENT_ID=id-123.access CF_ACCESS_CLIENT_SECRET=s3cr3t-value run bash "$SCRIPT"
   [ "$status" -eq 0 ]
   [ "$(jq -r .edge.hosts.root "$WORK_DIR/preview-hosts.json")" = svc-pr-7.preview.example.org ]
@@ -542,12 +544,12 @@ api_hosts() { jq -c .edge.hosts "$WORK_DIR/edge-hosts.json"; }
   [ "$status" -eq 0 ]
 }
 
-@test "EDGE_API_HOST: any other value is refused before any call, naming the variable, the value and the forms" {
+@test "EDGE_API_HOST: any other value is refused before any call, naming the variable and the forms, never the value" {
   for v in api.v2 API TRUE " true" "   " -api api- "$(printf 'a%.0s' {1..64})" "a_b" "true " "a b"; do
     EDGE_API_HOST="$v" EDGE_DOMAIN=lab.example.org run bash "$SCRIPT"
     [ "$status" -eq 1 ]
     [[ "$output" == *"EDGE_API_HOST"* ]]
-    [[ "$output" == *"'$v'"* ]]
+    [[ "$output" != *"'$v'"* ]]
     [[ "$output" == *"empty, true, or one lower-case DNS label without a dot"* ]]
   done
   [ ! -s "$LOG" ]
@@ -567,7 +569,7 @@ api_hosts() { jq -c .edge.hosts "$WORK_DIR/edge-hosts.json"; }
 @test "EDGE_API_HOST equal to the root host is refused" {
   EDGE_API_HOST=svc-dev EDGE_DOMAIN=lab.example.org run bash "$SCRIPT"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"EDGE_API_HOST"* && "$output" == *"same host as the root"* && "$output" == *"svc-dev.lab.example.org"* ]]
+  [[ "$output" == *"EDGE_API_HOST"* && "$output" == *"same host as the root"* && "$output" != *"svc-dev.lab.example.org"* ]]
   DEPLOY_ENV=production EDGE_API_HOST=svc EDGE_DOMAIN=lab.example.org run bash "$SCRIPT"
   [ "$status" -eq 1 ]
   [[ "$output" == *"same host as the root"* ]]
@@ -652,4 +654,85 @@ api_hosts() { jq -c .edge.hosts "$WORK_DIR/edge-hosts.json"; }
   [ "$(grep -cE "^helm (upgrade|rollback)" "$LOG")" -eq 2 ]
   run grep -E "^helm (upgrade|rollback)" "$LOG"
   for line in "${lines[@]}"; do [[ "$line" == *" --server-side=true --force-conflicts "* ]]; done
+}
+
+@test "preview with PREVIEW_DOMAIN but without PREVIEW_URL_PUBLIC (a secret domain): no URL output" {
+  out="$BATS_TEST_TMPDIR/out-private"
+  : > "$out"
+  GITHUB_OUTPUT="$out" DEPLOY_ENV=preview PREVIEW_PR=7 PREVIEW_DOMAIN=preview.example.org \
+    CF_ACCESS_CLIENT_ID=id-123.access CF_ACCESS_CLIENT_SECRET=s3cr3t-value run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [ ! -s "$out" ]
+}
+
+@test "deploy settings: none set, the upgrade's values files are exactly as before" {
+  run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [ ! -e "$WORK_DIR/deploy-settings.json" ]
+  grep "^helm upgrade --install svc charts/x" "$LOG" |
+    grep -qF -- "-f charts/x/values.dev.yaml -f $WORK_DIR/image-values.json --set guards.rejectPlaceholders=true"
+}
+
+@test "deploy settings: the generated file sits between values.<env>.yaml and edge-hosts.json, in discovery and upgrade" {
+  EDGE_MODE=tunnel TRUSTED_PROXY_CIDRS=10.0.0.0/8 TRUST_CF_CONNECTING_IP=true SECRET_STORE_NAME=store-dev \
+    EDGE_DOMAIN=lab.example.org run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .edge.mode "$WORK_DIR/deploy-settings.json")" = tunnel ]
+  [ "$(jq -r .secrets.externalSecret.secretStoreRef.name "$WORK_DIR/deploy-settings.json")" = store-dev ]
+  grep "^helm template svc charts/x" "$LOG" |
+    grep -qF -- "-f charts/x/values.dev.yaml -f $WORK_DIR/deploy-settings.json -f $WORK_DIR/edge-hosts.json -f $WORK_DIR/image-values.json"
+  grep "^helm upgrade --install svc charts/x" "$LOG" |
+    grep -qF -- "-f charts/x/values.dev.yaml -f $WORK_DIR/deploy-settings.json -f $WORK_DIR/edge-hosts.json -f $WORK_DIR/image-values.json"
+}
+
+@test "deploy settings: a refused value stops before any call and prints no value" {
+  TRUSTED_PROXY_CIDRS=203.0.113.9/8 run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"TRUSTED_PROXY_CIDRS"* && "$output" != *"203.0.113"* ]]
+  [ ! -s "$LOG" ]
+}
+
+@test "deploy settings: a preview ignores them" {
+  EDGE_MODE=tunnel SECRET_STORE_NAME=store-dev TRUSTED_PROXY_CIDRS=bad DEPLOY_ENV=preview PREVIEW_PR=5 run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [ ! -e "$WORK_DIR/deploy-settings.json" ]
+}
+
+@test "deploy settings: EDGE_MODE other than tunnel is refused while the render still trusts CF-Connecting-IP" {
+  for m in gateway ingress; do
+    STUB_TRUST_CF=true EDGE_MODE=$m run bash "$SCRIPT"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"TRUST_CF_CONNECTING_IP"* && "$output" == *"EDGE_MODE"* ]]
+  done
+  run grep -q "^helm upgrade" "$LOG"
+  [ "$status" -ne 0 ]
+}
+
+@test "deploy settings: that check reads the render, so tunnel, an unset mode and a false value pass" {
+  STUB_TRUST_CF=true EDGE_MODE=tunnel run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  STUB_TRUST_CF=true run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  STUB_TRUST_CF=false EDGE_MODE=gateway run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+}
+
+@test "deploy settings: a preview is not checked for it" {
+  STUB_TRUST_CF=true EDGE_MODE=gateway DEPLOY_ENV=preview PREVIEW_PR=5 run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+}
+
+@test "deploy settings: every spelling the backend reads as true is caught, in any case" {
+  for v in 1 on t true y yes ON T True Y YES Yes; do
+    STUB_TRUST_CF="$v" EDGE_MODE=gateway run bash "$SCRIPT"
+    [ "$status" -eq 1 ] || { echo "spelling $v passed"; false; }
+    [[ "$output" == *"TRUST_CF_CONNECTING_IP"* ]]
+  done
+}
+
+@test "deploy settings: the false spellings and an empty value pass" {
+  for v in 0 off f false n no False OFF "" nonsense; do
+    STUB_TRUST_CF="$v" EDGE_MODE=gateway run bash "$SCRIPT"
+    [ "$status" -eq 0 ] || { echo "spelling '$v' refused"; false; }
+  done
 }
