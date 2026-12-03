@@ -105,7 +105,7 @@ A secret is set by hand or with `gh secret set NAME --env ENVIRONMENT` (the [set
 
 A run that already exists did not pick up a changed `DEPLOY_ENABLED`: seen once, both release runs still read `true` more than six minutes after the variable was changed. Do not count on a change reaching a run. So:
 - **Switch it off before you merge** the pull request that would start the run.
-- To stop a run that exists, **cancel it** in the Actions tab. A new value does not reach it.
+- To stop a run that exists, **cancel it** in the Actions tab. In the one case seen, a new value did not reach it.
 - A final-release `v*` tag (an immutable tag, no pre-release suffix) with deploys on reaches the production job, once dev (and qa, if it runs) succeeded: see [Releasing](./releasing.md#deploys-and-their-switches).
 
 ### Production in its own project
