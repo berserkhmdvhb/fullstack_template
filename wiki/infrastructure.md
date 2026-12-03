@@ -552,7 +552,7 @@ others `<service>-dev.<domain>` and `<service>-qa.<domain>`; a pull request prev
 `<service>-pr-<N>.<preview-zone>`. The reasons, and the apex option, are in
 [ADR-0042](./adr/0042-one-hostname-per-environment.md).
 
-The committed values keep their placeholder host. At deploy time the GitHub environment variable `EDGE_DOMAIN` composes the real one in that scheme (`<service>.<EDGE_DOMAIN>` in production, `<service>-<env>.<EDGE_DOMAIN>` otherwise), so no real domain is committed ([Cloudflare 9.3](./cloudflare-setup.md#93-edge_domain-and-the-apps-settings)).
+The committed values keep their placeholder host. At deploy time the GitHub environment's `EDGE_DOMAIN` (a secret or a variable) composes the real one in that scheme (`<service>.<EDGE_DOMAIN>` in production, `<service>-<env>.<EDGE_DOMAIN>` otherwise), so no real domain is committed ([Cloudflare 9.3](./cloudflare-setup.md#93-edge_domain-and-the-apps-settings)).
 
 The optional `api` host (`edge.hosts.api`) is for a client that is not a browser and needs its own rules: a rate
 limit, an Access policy, a service token. The deploy composes it when the environment variable `EDGE_API_HOST` is
