@@ -3,9 +3,12 @@ so an arm64 host pushes its arm64 images. Offline."""
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
+
 import pytest
 
-from tests.k8s._kube import ROOT, oci_platform
+from tests.k8s._kube import NODE, ROOT, oci_platform, push_from_node
 
 
 @pytest.mark.parametrize(
@@ -24,3 +27,126 @@ def test_an_unknown_machine_is_refused() -> None:
 def test_the_harness_names_no_architecture_literal() -> None:
     source = (ROOT / "tests" / "k8s" / "_kube.py").read_text(encoding="utf-8")
     assert "--platform linux/" not in source
+
+
+# ---- push_from_node copies the image through files, not through a `docker exec` pipe ----------
+
+FAKE_DOCKER = r"""#!/usr/bin/env bash
+# A docker that records its arguments; the "node" is the directory $FAKE_STATE/node.
+printf '%s\n' "$*" >> "$FAKE_STATE/calls"
+node() { printf '%s' "$FAKE_STATE/node$1"; }
+case "$1 $2" in
+  "exec @NODE@")
+    case "$3" in
+      uname) echo x86_64 ;;
+      rm) rm -f "$(node "$5")" ;;
+      ctr)
+        args=("$@")
+        # `... images export --platform P <out> <image>`: the output is the last but one argument.
+        out="${args[$# - 2]}"
+        if [ "$out" = "-" ]; then printf 'tar-bytes'; else
+          mkdir -p "$(dirname "$(node "$out")")"
+          # 1.5 MB: the size class `docker exec` lost the end of
+          head -c 1500000 /dev/urandom > "$(node "$out")"
+          sha256sum < "$(node "$out")" > "$FAKE_STATE/exported.sha"
+        fi ;;
+    esac ;;
+esac
+case "$1" in
+  cp)
+    [ "${FAKE_FAIL:-}" = cp ] && { echo "cp failed" >&2; exit 1; }
+    cp "$(node "${2#*:}")" "$3" ;;
+  load)
+    [ "${FAKE_FAIL:-}" = load ] && { echo "load failed" >&2; exit 1; }
+    while [ $# -gt 0 ]; do
+      if [ "$1" = --input ]; then
+        echo "loaded $2" >> "$FAKE_STATE/loads"
+        sha256sum < "$2" > "$FAKE_STATE/loaded.sha"
+      fi
+      shift
+    done
+    cat > /dev/null < /dev/null ;;
+esac
+exit 0
+"""
+
+
+def _fake_docker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "docker"
+    fake.write_text(FAKE_DOCKER.replace("@NODE@", NODE), encoding="utf-8")
+    fake.chmod(0o755)
+    state = tmp_path / "state"
+    (state / "node").mkdir(parents=True)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_STATE", str(state))
+    monkeypatch.delenv("FAKE_FAIL", raising=False)
+    return state
+
+
+def _calls(state: Path) -> list[list[str]]:
+    return [line.split() for line in (state / "calls").read_text(encoding="utf-8").splitlines()]
+
+
+def _exported(calls: list[list[str]]) -> list[str]:
+    return [c[-2] for c in calls if c[:2] == ["exec", NODE] and "export" in c]
+
+
+def test_the_image_is_exported_to_a_file_copied_out_and_loaded_from_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state = _fake_docker(tmp_path, monkeypatch)
+    push_from_node("docker.io/x/y:1", "127.0.0.1:5000/y:1")
+    calls = _calls(state)
+    (node_file,) = _exported(calls)
+    # a file under /var, not a tmpfs: `docker cp` cannot read kind's /tmp and /run
+    assert node_file.startswith("/var/")
+    (cp,) = (c for c in calls if c[0] == "cp")
+    assert cp[1] == f"{NODE}:{node_file}"
+    (load,) = (c for c in calls if c[0] == "load")
+    assert load[load.index("--input") + 1] == cp[2]
+    assert (state / "loads").read_text(encoding="utf-8").strip() == f"loaded {cp[2]}"
+    exported = (state / "exported.sha").read_text(encoding="utf-8")
+    assert exported
+    assert (state / "loaded.sha").read_text(encoding="utf-8") == exported
+    assert not Path(cp[2]).exists()
+    assert not (state / "node" / node_file.lstrip("/")).exists()
+    assert ["exec", NODE, "rm", "-f", node_file] in calls
+
+
+def test_each_call_exports_to_a_name_of_its_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state = _fake_docker(tmp_path, monkeypatch)
+    push_from_node("docker.io/x/y:1", "127.0.0.1:5000/y:1")
+    push_from_node("docker.io/x/y:1", "127.0.0.1:5000/y:1")
+    first, second = _exported(_calls(state))
+    assert first != second
+
+
+def test_both_files_are_removed_when_load_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state = _fake_docker(tmp_path, monkeypatch)
+    monkeypatch.setenv("FAKE_FAIL", "load")
+    with pytest.raises(pytest.fail.Exception, match="load"):
+        push_from_node("docker.io/x/y:1", "127.0.0.1:5000/y:1")
+    calls = _calls(state)
+    (node_file,) = _exported(calls)
+    (cp,) = (c for c in calls if c[0] == "cp")
+    assert not Path(cp[2]).exists()
+    assert not (state / "node" / node_file.lstrip("/")).exists()
+
+
+def test_a_failing_copy_fails_the_helper_and_cleans_the_node(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state = _fake_docker(tmp_path, monkeypatch)
+    monkeypatch.setenv("FAKE_FAIL", "cp")
+    with pytest.raises(pytest.fail.Exception, match="cp"):
+        push_from_node("docker.io/x/y:1", "127.0.0.1:5000/y:1")
+    calls = _calls(state)
+    assert not any(c[0] == "load" for c in calls)
+    (node_file,) = _exported(calls)
+    assert not (state / "node" / node_file.lstrip("/")).exists()
