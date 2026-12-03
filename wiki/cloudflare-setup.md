@@ -121,7 +121,7 @@ Always **one label** under the zone. The free Universal SSL certificate covers `
 | `<SERVICE_NAME>.<prod-domain>` | the production environment | its own Access application until you launch | when the pipeline deploys it |
 | `<SERVICE_NAME>-pr-<N>.<lab-domain>` | optional pull request previews | the previews' application (9.2) | only if you turn previews on ([CI/CD, Pull request previews](./ci-cd.md#pull-request-previews)) |
 
-The deploy composes the dev, qa and production host from the `EDGE_DOMAIN` environment variable (9.3), so no real domain is ever committed.
+The deploy composes the dev, qa and production host from the `EDGE_DOMAIN` of each GitHub environment (9.3), so no real domain is ever committed.
 
 Pages such as `/about` are paths on the app's host, never hosts of their own.
 
@@ -661,7 +661,7 @@ The first prints `302` and a `cloudflareaccess.com` URL: anonymous visitors go t
 
 > **Do now.**
 
-**The hostname comes from a GitHub variable, not from the repository.** The committed `values.<env>.yaml` keep their placeholder host, so no real domain is ever committed, and the deploy composes the real one from the environment variable `EDGE_DOMAIN`, the way `PREVIEW_DOMAIN` composes a preview's. With it set, the deploy passes one more values file after the committed one, and the placeholder guard has nothing left to refuse.
+**The hostname comes from the GitHub environment, not from the repository.** The committed `values.<env>.yaml` keep their placeholder host, so no real domain is ever committed, and the deploy composes the real one from the environment's `EDGE_DOMAIN`, the way `PREVIEW_DOMAIN` composes a preview's. With it set, the deploy passes one more values file after the committed one, and the placeholder guard has nothing left to refuse.
 
 | GitHub environment | `EDGE_DOMAIN` | The host the deploy composes |
 |---|---|---|
@@ -669,7 +669,19 @@ The first prints `302` and a `cloudflareaccess.com` URL: anonymous visitors go t
 | `qa` | `<lab-domain>` | `<SERVICE_NAME>-qa.<lab-domain>` |
 | `production` | `<prod-domain>` | `<SERVICE_NAME>.<prod-domain>` |
 
-Set it once per environment. The `drift-<env>` environments of the optional live-drift check don't exist yet; [GKE 12.6](./gke-cluster-setup.md#126-optional-the-live-drift-identity) copies this value into them when you create them. Pass the repository explicitly:
+Set it once per environment. The `drift-<env>` environments of the optional live-drift check don't exist yet; [GKE 12.6](./gke-cluster-setup.md#126-optional-the-live-drift-identity) sets the same value in them when you create them. Pass the repository explicitly.
+
+**On a public repository, set it as a secret.** Anyone can read the logs there, and a variable is printed in clear; GitHub masks a secret ([Secret or variable](./platform-setup.md#secret-or-variable)):
+
+```bash
+source ~/cloudflare-setup.env
+source "${GKE_SETUP_ENV}"
+gh secret set EDGE_DOMAIN --env dev --body "${LAB_DOMAIN}" -R "${GH_REPO}"
+gh secret set EDGE_DOMAIN --env qa --body "${LAB_DOMAIN}" -R "${GH_REPO}"
+gh secret set EDGE_DOMAIN --env production --body "${DOMAIN}" -R "${GH_REPO}"
+```
+
+**On a private repository, or when the domain is public anyway, a variable is enough:**
 
 ```bash
 source ~/cloudflare-setup.env
@@ -679,7 +691,9 @@ gh variable set EDGE_DOMAIN --env qa --body "${LAB_DOMAIN}" -R "${GH_REPO}"
 gh variable set EDGE_DOMAIN --env production --body "${DOMAIN}" -R "${GH_REPO}"
 ```
 
-Each command prints a confirmation line. The settings script can set the same variables from its vars file, as `ENV_dev_EDGE_DOMAIN` and so on ([GitHub repository settings](./github-repository-settings.md)). The optional backend-only `api` host has its own variable, `EDGE_API_HOST`: see [9.5](#95-optional-the-api-host). Leave it empty for now.
+Each command prints a confirmation line. Set only one of the two: a secret wins over a variable of the same name. If you set the variable first on a public repository, delete it once the secret is set (`gh variable delete EDGE_DOMAIN --env dev -R "${GH_REPO}"`), and delete the logs of the runs that printed it.
+
+The settings script can set the variables from its vars file, as `ENV_dev_EDGE_DOMAIN` and so on ([GitHub repository settings](./github-repository-settings.md)); it never sets a secret. The optional backend-only `api` host has its own variable, `EDGE_API_HOST`: see [9.5](#95-optional-the-api-host). Leave it empty for now.
 
 **The app's settings,** in each `values.<env>.yaml` (no secrets and no domains):
 
@@ -700,7 +714,7 @@ gcloud container clusters describe "${CLUSTER}" --location="${ZONE}" --format='v
 ```
 
 - `TRUST_CF_CONNECTING_IP: "true"` only because `cloudflared` is the only way in.
-- The same four settings can come from GitHub environment variables instead of the committed values, so a public copy commits none of them: `EDGE_MODE` (`tunnel`), `TRUSTED_PROXY_CIDRS` (the range above), `TRUST_CF_CONNECTING_IP` (`true`) and `SECRET_STORE_NAME` ([GKE 14.3](./gke-cluster-setup.md#143-a-store-in-each-namespace)). Set them per environment, like `EDGE_DOMAIN` (`gh variable set EDGE_MODE --env dev --body tunnel -R "${GH_REPO}"`), and on `drift-<env>` too. Empty, the committed values decide, exactly as before. The deploy refuses a value that is not one of the forms (it names the variable, never the value), `TRUST_CF_CONNECTING_IP=true` without `EDGE_MODE=tunnel` and `TRUSTED_PROXY_CIDRS`, a range with host bits, a `/0`, or ranges that together cover a whole address family, and an `EDGE_MODE` other than `tunnel` while the rendered configuration still trusts `CF-Connecting-IP` (any spelling of true; set `TRUST_CF_CONNECTING_IP` to `false`) ([`deploy-settings-lib.sh`](../scripts/ci/deploy-settings-lib.sh)). Committing the values stays the way for an adopter whose repository is private. `EDGE_DOMAIN` and `TRUSTED_PROXY_CIDRS` may be environment secrets instead of variables ([Platform Setup](./platform-setup.md#secret-or-variable)); with `EDGE_DOMAIN` a secret, leave `DEPLOY_URL` unset, since the deployments page shows it to everyone and it holds the host.
+- The same four settings can come from GitHub environment variables instead of the committed values, so a public copy commits none of them: `EDGE_MODE` (`tunnel`), `TRUSTED_PROXY_CIDRS` (the range above), `TRUST_CF_CONNECTING_IP` (`true`) and `SECRET_STORE_NAME` ([GKE 14.3](./gke-cluster-setup.md#143-a-store-in-each-namespace)). Set them per environment (`gh variable set EDGE_MODE --env dev --body tunnel -R "${GH_REPO}"`), and on `drift-<env>` too. Empty, the committed values decide, exactly as before. The deploy refuses a value that is not one of the forms (it names the variable, never the value), `TRUST_CF_CONNECTING_IP=true` without `EDGE_MODE=tunnel` and `TRUSTED_PROXY_CIDRS`, a range with host bits, a `/0`, or ranges that together cover a whole address family, and an `EDGE_MODE` other than `tunnel` while the rendered configuration still trusts `CF-Connecting-IP` (any spelling of true; set `TRUST_CF_CONNECTING_IP` to `false`) ([`deploy-settings-lib.sh`](../scripts/ci/deploy-settings-lib.sh)). Committing the values stays the way for an adopter whose repository is private. On a public repository, make `TRUSTED_PROXY_CIDRS` an environment secret as well (`gh secret set TRUSTED_PROXY_CIDRS --env dev -R "${GH_REPO}"` asks for the value); with `EDGE_DOMAIN` a secret, leave `DEPLOY_URL` unset, since the deployments page shows it to everyone and it holds the host.
 - Unless its `EDGE_DOMAIN` is an environment secret (then leave `DEPLOY_URL` unset: the URL holds the host and the deployments page shows it to everyone), set the `DEPLOY_URL` variable of each environment to `https://` and its host, so GitHub links the deployment ([Platform Setup](./platform-setup.md#variables-and-secrets)).
 - The dev, qa and production smoke tests run through a port-forward, so they need no Access token. Only previews do, because they test through the public URL (9.2).
 
@@ -928,7 +942,7 @@ Store the two keys as `production` environment secrets in whichever repository r
 | 8 | Tunnel healthy from 2 Pods, token from Secret Manager, no LoadBalancer Services | 8.3 | Registered connections, no resources found |
 | 9 | The lab wildcard blocks anonymous visitors, and the test hostname is gone | 8.4 and 8.5 | 302 to `cloudflareaccess.com`, no DNS answer |
 | 10 | Notifications for tunnel health and token expiry | 8.7 | both listed |
-| 11 | `EDGE_DOMAIN` set in each environment | 9.3 | the three variables |
+| 11 | `EDGE_DOMAIN` set in each environment | 9.3 | the three secrets (or variables) |
 | 12 | Routes added, anchored, catch-all last | 9.4 | `/apix` shows the frontend |
 | 13 | Production behind Access until launch | 9.1 and 9.6 | 302 |
 | 14 | Token can really deploy | 10 | `<p>ok</p>`, then deleted |
