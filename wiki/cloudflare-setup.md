@@ -11,7 +11,7 @@ This guide puts domains in front of the platform with Cloudflare. It covers:
 
 It follows [GKE Cluster Setup](./gke-cluster-setup.md). Finish that one first: section 8 here needs the cluster. [Platform Setup](./platform-setup.md) gives the overall order.
 
-Every step ends with a **Check**, with the expected result in the text below it. Don't move on until it passes. Every code block pastes into zsh or bash as it is: no comments, no `echo`, and `${VAR}` braced. Run the blocks from the repository root. A block that needs your values starts with `source`, so it also works in a new terminal.
+Every step ends with a **Check**, with the expected result in the text below it. Don't move on until it passes. Every code block pastes into zsh or bash as it is: no comments, no `echo`, and `${VAR}` braced. Run the blocks from the repository root. A block that needs your values starts with `source ~/cloudflare-setup.env`. A block that touches the cluster or the cloud project runs only if `gke_load` succeeds, and that needs `GKE_SETUP_ENV` set in the terminal first (2.1): a new terminal needs the `export` again.
 
 | | |
 |---|---|
@@ -139,8 +139,8 @@ This file is also the **inventory** that a later infrastructure-as-code import n
 
 ```bash
 cat > ~/cloudflare-setup.env <<'EOF'
-export DOMAIN="your-domain.example"
-export LAB_DOMAIN="your-lab-domain.example"
+export DOMAIN=""
+export LAB_DOMAIN=""
 export CF_ACCOUNT_ID=""
 export CF_ZONE_ID=""
 export CF_LAB_ZONE_ID=""
@@ -151,39 +151,105 @@ EOF
 chmod 600 ~/cloudflare-setup.env
 ```
 
-`DOMAIN` is the production domain, `LAB_DOMAIN` the lab domain (2.2). **Only the lab domain?** Then set `DOMAIN=""` and leave `CF_ZONE_ID` empty. Skip every step that names the production domain: the second half of 5.3, the production checks of 6, `ci-site-deploy` and section 10, the production host of 9.1, 9.3 and 9.4, and section 11. The steps for the lab domain are the same.
-
-**Record every value with a command, never by editing the file.** A value pasted twice with `>>` leaves two lines for the same name. These two functions go into the file itself, so every `source ~/cloudflare-setup.env` loads them, also in a new terminal:
+**Record every value with a command, never by editing the file.** A value pasted twice with `>>` leaves two lines for the same name, and a placeholder left in quotes is saved as if it were a value. These functions go into the file itself, so every `source ~/cloudflare-setup.env` loads them, also in a new terminal:
 
 ```bash
 cat >> ~/cloudflare-setup.env <<'EOF'
 cf_record() {
-  grep -v "^export ${1}=" ~/cloudflare-setup.env > ~/cloudflare-setup.tmp
-  printf 'export %s="%s"\n' "${1}" "${2}" >> ~/cloudflare-setup.tmp
-  mv ~/cloudflare-setup.tmp ~/cloudflare-setup.env
-  chmod 600 ~/cloudflare-setup.env
+  [ -s ~/cloudflare-setup.env ] || return 1
+  ( umask 077
+    grep -v "^export ${1}=" ~/cloudflare-setup.env > ~/cloudflare-setup.tmp &&
+    printf 'export %s="%s"\n' "${1}" "${2}" >> ~/cloudflare-setup.tmp &&
+    command mv -f ~/cloudflare-setup.tmp ~/cloudflare-setup.env ) || return 1
   export "${1}=${2}"
 }
 cf_record_id() {
   printf 'Paste the address or the ID for %s: ' "${1}"
   read -r RAW
-  ID="$(printf '%s' "${RAW}" | sed -e "s|.*${2:-/}||" -e 's|[/?#].*||')"
-  if printf '%s' "${ID}" | grep -Eq '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'; then
-    cf_record "${1}" "${ID}"
-    printf '%s recorded: %s\n' "${1}" "${ID}"
-  else
-    printf 'That is not an ID (36 characters, with dashes). %s is not recorded.\n' "${1}"
+  if [ -n "${2}" ]; then RAW="${RAW#*"${2}"}"; fi
+  ID="$(printf '%s\n' "${RAW}" | grep -Eo '[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}' | head -n 1)"
+  if [ -z "${ID}" ]; then
+    printf 'No ID found in that text. %s is not recorded.\n' "${1}"
+    return 1
   fi
+  cf_record "${1}" "${ID}" && printf '%s recorded: %s\n' "${1}" "${ID}"
+}
+cf_record_hex() {
+  printf 'Paste the %s (32 characters): ' "${1}"
+  read -r RAW
+  if ! printf '%s' "${RAW}" | grep -Eq '^[0-9a-f]{32}$'; then
+    printf 'That is not 32 characters of 0-9a-f. %s is not recorded.\n' "${1}"
+    return 1
+  fi
+  cf_record "${1}" "${RAW}" && printf '%s recorded.\n' "${1}"
+}
+cf_record_domain() {
+  printf 'Type the %s: ' "${1}"
+  read -r RAW
+  case "${RAW}" in
+    ""|your-*|*YOUR_*|*.example)
+      printf 'That is empty or a placeholder. %s is not recorded.\n' "${1}"
+      return 1 ;;
+  esac
+  if ! printf '%s' "${RAW}" | grep -Eq '^[a-z0-9-]+(\.[a-z0-9-]+)+$'; then
+    printf 'That is not a domain name in lower case. %s is not recorded.\n' "${1}"
+    return 1
+  fi
+  cf_record "${1}" "${RAW}" && printf '%s recorded.\n' "${1}"
+}
+gke_load() {
+  if [ -z "${GKE_SETUP_ENV}" ] || [ ! -s "${GKE_SETUP_ENV}" ]; then
+    printf 'GKE_SETUP_ENV is not set to an existing file: do 2.1 first.\n'
+    return 1
+  fi
+  source "${GKE_SETUP_ENV}" || return 1
+  if [ -z "${PROJECT_ID}" ] || [ -z "${KUBECONFIG}" ]; then
+    printf 'The file GKE_SETUP_ENV names has no PROJECT_ID or KUBECONFIG.\n'
+    return 1
+  fi
+}
+cf_token_store() {
+  printf '\n'
+  TOKEN_FOR="${TOKEN_TUNNEL_ID:-${TUNNEL_ID}}"
+  TUNNEL_TOKEN="$(printf '%s' "${TUNNEL_TOKEN}" | grep -Eo 'eyJ[A-Za-z0-9+/=_-]+' | head -n 1)"
+  DECODED="$(printf '%s' "${TUNNEL_TOKEN}" | base64 -d 2>/dev/null)"
+  if [ -n "${TOKEN_FOR}" ] && gke_load && printf '%s' "${DECODED}" | grep -qF "${TOKEN_FOR}"; then
+    printf '%s' "${TUNNEL_TOKEN}" | gcloud secrets versions add cloudflared-tunnel-token \
+      --data-file=- --project="${PROJECT_ID}"
+    RC=$?
+  else
+    printf 'Nothing was stored: no token of tunnel "%s" in the text,\n' "${TOKEN_FOR}"
+    printf 'or GKE_SETUP_ENV is not loaded.\n'
+    RC=1
+  fi
+  unset TUNNEL_TOKEN DECODED
+  return "${RC}"
 }
 EOF
 source ~/cloudflare-setup.env
 ```
 
-- `cf_record NAME VALUE` replaces the line of `NAME`, or adds it. Run it again with a new value and you still have one line.
-- `cf_record_id NAME` asks for an address or an ID, takes the last part of the address, and records it only if it has the shape of a Cloudflare ID (a UUID). An address of a page, with `?` or `#` at the end, is fine. `cf_record_id NAME /marker/` takes the part after `/marker/` instead, for an address where the ID is not the last part.
-- Re-running the block that creates the file empties it. If the file exists already, run only the second block.
+- `cf_record NAME VALUE` replaces the line of `NAME`, or adds it. Run it again and you still have one line. It writes a new file with mode `600` and moves it into place, and it stops if the values file is missing.
+- `cf_record_id NAME` asks for an address or an ID and records the first ID (a UUID) it finds. `cf_record_id NAME /marker/` looks only after `/marker/`, for an address that holds more than one ID. It records nothing if it finds none.
+- `cf_record_hex NAME` records an account or zone ID, and only if it is 32 characters of `0-9a-f`. `cf_record_domain NAME` records a domain name, and refuses an empty value or a placeholder.
+- `gke_load` loads the file `GKE_SETUP_ENV` names, and stops with a message if it is not set (2.1). The blocks that touch the cluster or the cloud project run only if it succeeds. `cf_token_store` is used in 8.3.
+- Re-running the first block empties the file. If it exists already, run only the second block. These functions ask a question: **paste one command at a time**, answer, then paste the next, because a prompt would read the next pasted line as its answer.
 
-A Cloudflare **account ID** and **zone ID** are 32 characters of `0-9a-f`: 5.3 records and checks them. A tunnel, policy, application or service-token ID is a UUID: the functions check it.
+Now record your domains, replacing nothing by hand. The first asks for the lab domain (2.2):
+
+```bash
+source ~/cloudflare-setup.env
+cf_record_domain LAB_DOMAIN
+```
+
+`DOMAIN` is the production domain. **Only the lab domain?** Then keep `DOMAIN` empty (it is, now) and leave `CF_ZONE_ID` empty. Skip these steps, which name the production domain: the production block of 5.3, the production run of the 6.3 check, 6.5 (a rule of the production zone), 7.2 and section 10 (the site deploy token), 9.1, the production lines of 9.3 and 9.4, and section 11. In section 13 skip rows 6, 7, 13, 14 and 15, and read row 11 for dev and qa only. The steps for the lab domain are the same. With a production domain, record it:
+
+```bash
+source ~/cloudflare-setup.env
+cf_record_domain DOMAIN
+```
+
+A Cloudflare **account ID** and **zone ID** are 32 characters of `0-9a-f`: 5.3 records them. A tunnel, policy, application or service-token ID is a UUID: `cf_record_id` finds it.
 
 To use a token in a shell without it landing in your history or on screen, read it like this:
 
@@ -195,7 +261,7 @@ printf '\n'
 
 Use it, then run `unset CF_API_TOKEN`.
 
-**Check:** run `source ~/cloudflare-setup.env && printf '%s\n' "${LAB_DOMAIN}" "${DOMAIN}"`. It prints your lab domain, then your production domain (an empty line if you use only the lab domain). Then run `printf '%s\n' "$(type cf_record | head -n 1)"`: it names the function, so a new terminal has it.
+**Check:** run `source ~/cloudflare-setup.env && printf '%s\n' "${LAB_DOMAIN}" "${DOMAIN}"`. It prints your lab domain, then your production domain (an empty line if you use only the lab domain). Then run `type cf_record | head -n 1`: it names the function, so a new terminal has it.
 
 ## 4. Secure the Cloudflare account
 
@@ -242,16 +308,22 @@ Open the zone in the dashboard and go to its **Overview** page. In the right-han
 - `CF_LAB_ZONE_ID` is the Zone ID on the **lab domain's** Overview page. The Account ID there is `CF_ACCOUNT_ID`.
 - `CF_ZONE_ID` is the Zone ID on the **production domain's** Overview page. Skip it if you use only the lab domain.
 
-Record each one by command, replacing the text in quotes. A second run replaces the line:
+Record them by command. Each command asks for one value and refuses anything that is not 32 characters of `0-9a-f` (so the placeholder of an older version of this guide is refused). Paste one line, answer, then the next:
 
 ```bash
 source ~/cloudflare-setup.env
-cf_record CF_ACCOUNT_ID "paste-the-account-id"
-cf_record CF_LAB_ZONE_ID "paste-the-lab-zone-id"
-cf_record CF_ZONE_ID "paste-the-production-zone-id"
+cf_record_hex CF_ACCOUNT_ID
+cf_record_hex CF_LAB_ZONE_ID
 ```
 
-**Check the shape** of each value. Each line prints `1` when the value is 32 characters of `0-9a-f`. A `0` means the value is empty or is still the text in quotes:
+With a production domain, record its zone:
+
+```bash
+source ~/cloudflare-setup.env
+cf_record_hex CF_ZONE_ID
+```
+
+**Check the shape** of each value. Each line prints `1` when the value is 32 characters of `0-9a-f`. A `0` means the value is empty. The last line prints `0` if you use only the lab domain: that is right:
 
 ```bash
 source ~/cloudflare-setup.env
@@ -260,14 +332,13 @@ printf '%s' "${CF_LAB_ZONE_ID}" | grep -Ec '^[0-9a-f]{32}$'
 printf '%s' "${CF_ZONE_ID}" | grep -Ec '^[0-9a-f]{32}$'
 ```
 
-The last line prints `0` if you use only the lab domain: that is right.
-
-**Check the nameservers and the registrar** of the lab domain, and of the production domain if you have one (run the same three lines with `${DOMAIN}`):
+**Check the nameservers and the registrar** of the lab domain, and of the production domain if you have one (set `Z="${DOMAIN}"` and run the lines again):
 
 ```bash
 source ~/cloudflare-setup.env
-dig +short NS "${LAB_DOMAIN}"
-curl -fsSL "https://rdap.org/domain/${LAB_DOMAIN}" | jq -r '.entities[]? | select(.roles | index("registrar")) | .vcardArray[1][] | select(.[0] == "fn") | .[3]'
+Z="${LAB_DOMAIN}"
+dig +short NS "${Z}"
+curl -fsSL "https://rdap.org/domain/${Z}" | jq -r '.entities[]? | select(.roles | index("registrar")) | .vcardArray[1][] | select(.[0] == "fn") | .[3]'
 ```
 
 The `dig` prints two names ending in `.ns.cloudflare.com`. The RDAP lookup prints `Cloudflare, Inc.` for a domain registered there (and the other registrar's name for an onboarded one); empty output means the registry's RDAP layout differs, and the dashboard's registration page is the fallback.
@@ -355,6 +426,8 @@ Both settings are under **Security → Settings**, which you can narrow with its
 
 ### 6.5 A rate limit on the production API
 
+> **Production domain only.** With only the lab domain, skip this section.
+
 The free plan includes one rate-limiting rule. Spend it on the production API, the one path attackers hit hardest. It covers the optional `api` host ([9.5](#95-optional-the-api-host)) too. Under **Security → Security rules → Create rule → Rate limiting rules** of the production zone (the path may differ):
 
 | Field | Value |
@@ -371,15 +444,16 @@ The backend has its own per-client limit ([Security](./security.md#rate-limiting
 
 ```bash
 source ~/cloudflare-setup.env
-dig +short CAA "${DOMAIN}"
-dig +short MX "${DOMAIN}"
-dig +short TXT "${DOMAIN}"
-dig +short TXT "_dmarc.${DOMAIN}"
-dig +short DS "${DOMAIN}" @1.1.1.1
-dig +dnssec "${DOMAIN}" SOA @1.1.1.1 | grep '^;; flags:'
+Z="${LAB_DOMAIN}"
+dig +short CAA "${Z}"
+dig +short MX "${Z}"
+dig +short TXT "${Z}"
+dig +short TXT "_dmarc.${Z}"
+dig +short DS "${Z}" @1.1.1.1
+dig +dnssec "${Z}" SOA @1.1.1.1 | grep '^;; flags:'
 ```
 
-The first prints your CAA lines plus Cloudflare's own, the second `0 .`, the third `"v=spf1 -all"` (or Cloudflare's SPF if you use Email Routing), the fourth `"v=DMARC1; p=reject; ..."`. The fifth prints a DS record: it can take a few hours, and up to a day, to appear. The last prints a flags line that includes `ad` once DNSSEC is active. Run the same lines with `${LAB_DOMAIN}`. If you use only the lab domain, run only that.
+The first prints your CAA lines plus Cloudflare's own, the second `0 .`, the third `"v=spf1 -all"` (or Cloudflare's SPF if you use Email Routing), the fourth `"v=DMARC1; p=reject; ..."`. The fifth prints a DS record: it can take a few hours, and up to a day, to appear. The last prints a flags line that includes `ad` once DNSSEC is active. This block checks the lab domain. With a production domain, set `Z="${DOMAIN}"` and run it again.
 
 The TLS settings are checked against a real hostname in section 8.5, and the rate-limit rule is exercised once production serves traffic.
 
@@ -406,6 +480,8 @@ The names are the ones in the token form's permission picker. If one differs in 
 The Tunnel token from section 8 isn't an API token. It's a connector secret that lives in Secret Manager and, from there, only in the cluster.
 
 ### 7.2 Create `ci-site-deploy`
+
+> **Production domain only.** With only the lab domain, skip this step and section 10.
 
 1. Go to **Manage Account → Account API Tokens → Create Token → Custom token**. Account-owned tokens keep working if your user changes.
 2. Add the permissions from 7.1. Under **Account Resources**, choose your account; under **Zone Resources**, choose **Specific zone → `<prod-domain>`**.
@@ -438,19 +514,29 @@ The connector's manifests are files in [`deploy/cloudflared/`](../deploy/cloudfl
 
 ```bash
 source ~/cloudflare-setup.env
-cf_record TEAM_NAME "YOUR_TEAM"
-printf '%s.cloudflareaccess.com\n' "${TEAM_NAME}"
+printf 'The name before .cloudflareaccess.com: '
+read -r TEAM
+```
+
+Then, as a second command, which refuses an empty answer and the placeholder:
+
+```bash
+case "${TEAM}" in
+  ""|*YOUR_*) printf 'Not recorded.\n' ;;
+  *) cf_record TEAM_NAME "${TEAM}" && printf '%s.cloudflareaccess.com\n' "${TEAM_NAME}" ;;
+esac
+unset TEAM
 ```
 
 4. **Login method.** A new Zero Trust organisation starts with the **Cloudflare identity provider**, so you sign in with your Cloudflare account. One-time PIN is no longer added for you. To use One-time PIN or GitHub instead, add it under **Zero Trust → Integrations → Identity providers**.
-5. **The `owner` policy,** reusable by every Access application. Go to **Zero Trust → Access controls → Policies → Add a policy**: name `owner`, action **Allow**, include rule **Emails → your address**. Save it, open it again, and copy the address of its page from the browser. The policy's ID is the last part of that address (a dashboard address usually starts with your account ID, which is not the policy's). Record it by command; it asks for the address and takes the ID out of it:
+5. **The `owner` policy,** reusable by every Access application. Go to **Zero Trust → Access controls → Policies → Add a policy**: name `owner`, action **Allow**, include rule **Emails → your address**. Save it, and open it again. Its address in the browser holds the policy's ID (a dashboard address usually starts with your account ID too, which is not the policy's; the command takes the last ID it finds). Run the command first, then copy the address of the page and paste it at the prompt:
 
 ```bash
 source ~/cloudflare-setup.env
 cf_record_id OWNER_POLICY_ID
 ```
 
-It prints `OWNER_POLICY_ID recorded:` and the ID. If it says the text is not an ID, the page's address has another shape in your dashboard: copy the ID from the page itself.
+It prints `OWNER_POLICY_ID recorded:` and the ID. If it says it found no ID, the page's address has another shape in your dashboard: copy the ID from the page itself.
 
 **Check:** the policy `owner` is listed under **Access controls → Policies**, and `grep -c '^export OWNER_POLICY_ID="[0-9a-f-]\{36\}"$' ~/cloudflare-setup.env` prints `1`. `printf '%s\n' "${TEAM_NAME}"` prints the name you chose for the team domain.
 
@@ -459,20 +545,20 @@ It prints `OWNER_POLICY_ID recorded:` and the ID. If it says the text is not an 
 1. Go to **Networking → Tunnels → Create a tunnel → Cloudflared**.
 2. Name it **after the cluster** (the `CLUSTER` of the file `GKE_SETUP_ENV` names). One tunnel per cluster serves every environment and every zone of the account that runs on it. A production cluster in another project gets its own tunnel, named after that cluster.
 3. The next page shows the tunnel's **ID**, install commands for several systems with the token masked, and a **Continue** button that stays grey until a connector connects. **Do not run those commands.** Running `cloudflared tunnel run --token ...` on a laptop registers the laptop as a connector of the tunnel and leaves the token in the shell history. The cluster runs the connector instead, in 8.3, and you get the token there. Continue stays grey: that is fine.
-4. Leave the page through the menu (**Networking → Tunnels**), not with Continue. The tunnel stays.
-5. Record the **tunnel ID** by command. Copy it from the page (or from the tunnel's Overview page), then:
+4. Record the **tunnel ID** by command, before you leave the page. Run the command first, then copy the ID from the page (or its address) and paste it at the prompt:
 
 ```bash
 source ~/cloudflare-setup.env
 cf_record_id TUNNEL_ID
 ```
 
+5. Leave the page through the menu (**Networking → Tunnels**), not with Continue. The tunnel stays.
 6. Don't add routes yet. Section 8.4 and section 9 add them, each after its Access application.
 
 **If you ran an install command by mistake:**
 1. Stop it: press `Ctrl+C` in that terminal. If you ran `cloudflared service install ...`, run `sudo cloudflared service uninstall`.
-2. Rotate the token: open the tunnel's Overview page and use **Refresh token** or **Rotate token** (the wording may differ). The old token no longer works, and the laptop is not a connector any more.
-3. Remove the line from the shell's history file (`~/.bash_history`, or `~/.zsh_history`), because the old token is in it. After the rotation it is useless, but a token in a history file is a habit to avoid.
+2. Revoke the token: open the tunnel's Overview page and choose **Rotate token** (or **Refresh token**), and tick **Also disconnect existing replicas** (the wording may differ). A rotation alone does not disconnect a replica that is connected: it stays active until it is stopped. With the option, the laptop is disconnected and the old token is dead.
+3. Remove the line from the shell's history file (`~/.bash_history`, or `~/.zsh_history`), because the old token is in it. A shell writes its history when it exits, so close that terminal first, then edit the file in another. After the rotation the old token is useless, but a token in a history file is a habit to avoid.
 
 **Check:** the tunnel is listed, with status **Inactive** until a connector runs. A tunnel with status **Healthy** before 8.3 means a connector is running somewhere: find it and stop it. The ID is recorded:
 
@@ -485,63 +571,88 @@ It prints `1`.
 
 ### 8.3 Run the connector in the cluster
 
-The connector runs as 2 replicas spread over the nodes, so one node going down doesn't cut the tunnel. The connector spreads its replicas across nodes and, on a regional cluster, across zones (best effort), so a production cluster in two zones keeps a connector in each zone. It uses the `restricted` Pod Security profile, a read-only filesystem, no Kubernetes API token, a disruption budget and a PriorityClass that keeps it ahead of the app Pods on spot nodes. Its image is pinned by digest in [`deployment.yaml`](../deploy/cloudflared/deployment.yaml).
+The connector runs as 2 replicas. With two or more nodes they spread over them, so one node going down doesn't cut the tunnel; on one node they share its fate (8.7). The connector spreads its replicas across nodes and, on a regional cluster, across zones (best effort), so a production cluster in two zones keeps a connector in each zone. It uses the `restricted` Pod Security profile, a read-only filesystem, no Kubernetes API token, a disruption budget and a PriorityClass that keeps it ahead of the app Pods on spot nodes. Its image is pinned by digest in [`deployment.yaml`](../deploy/cloudflared/deployment.yaml).
 
 The token never becomes a hand-made Kubernetes Secret. It lives in **Secret Manager** as `cloudflared-tunnel-token`, and the External Secrets Operator (installed by the GKE guide) syncs it into the Secret `tunnel-token` through the namespace's own `secret-manager` SecretStore.
 
 **The Secret Manager secret and its grant** come from your platform's infrastructure-as-code if you have it: a secret named `cloudflared-tunnel-token`, and a conditional Secret Accessor grant limited to names with the prefix `cloudflared-` for the principal of the `cloudflared` namespace's `external-secrets` service account. Without infrastructure-as-code, this is the gcloud equivalent, the same pattern as [GKE 14.2](./gke-cluster-setup.md#142-one-identity-per-namespace-limited-to-its-environment).
 
-**First check whether they exist already.** The first command prints the secret's name, or an error that it is not found. The second prints `roles/secretmanager.secretAccessor` if the grant is there, and nothing if it is not:
+Every block of this section starts from a terminal where `GKE_SETUP_ENV` is set to the cluster's variables file (2.1). Do it now in this terminal, with your file:
 
 ```bash
-source "${GKE_SETUP_ENV}"
-gcloud secrets describe cloudflared-tunnel-token --format='value(name)'
-gcloud projects get-iam-policy "${PROJECT_ID}" --flatten=bindings --filter='bindings.condition.title=eso-cloudflared' --format='value(bindings.role)'
+export GKE_SETUP_ENV="${HOME}/gke-setup.env"
 ```
 
-If both exist, skip the next block. If only one exists, run only its line of the block: the other line fails with `ALREADY_EXISTS` otherwise, which is harmless.
-
-```bash
-source "${GKE_SETUP_ENV}"
-gcloud services enable secretmanager.googleapis.com
-gcloud secrets create cloudflared-tunnel-token --replication-policy=user-managed --locations="${REGION}"
-pool="projects/${PROJECT_NUMBER}/locations/global/workloadIdentityPools/${PROJECT_ID}.svc.id.goog"
-gcloud projects add-iam-policy-binding "${PROJECT_ID}" --role=roles/secretmanager.secretAccessor --member="principal://iam.googleapis.com/${pool}/subject/ns/cloudflared/sa/external-secrets" --condition="expression=resource.name.startsWith(\"projects/${PROJECT_NUMBER}/secrets/cloudflared-\"),title=eso-cloudflared" --format=none
-```
-
-The first command prints nothing visible but a confirmation, and the last one prints nothing.
-
-**Store the token** as a new version, from standard input, so it is never in a file, an argument or the history. The token is on the tunnel's **Overview** page, under **Tunnel token**; the tunnel's type shows as `cloudflared`. Order matters here: **start the prompt first, then copy the token.** Copying the next command in this guide would replace the clipboard. The block asks for the token after its first lines run, so paste the whole block, wait for the prompt, copy the token in the dashboard, paste it, and press Enter.
-
-The text you copy may be a whole command, such as `cloudflared tunnel run --token ...`, and not the token alone. The block takes the token out of it (it starts with `eyJ`) and checks that it holds the tunnel's ID. It stores the token only if the check passes; otherwise it prints `This is not the token of tunnel ...` and stores nothing: copy again, and start again.
+**First check whether the secret and the grant exist already.** The first command prints the secret's name, or an error that it is not found. The second prints the condition of every grant that gives this service account access to secrets, and nothing if there is none. Any grant whose expression holds `cloudflared-` will do, whatever its title:
 
 ```bash
 source ~/cloudflare-setup.env
-source "${GKE_SETUP_ENV}"
-printf 'Paste the tunnel token, then press Enter (nothing is shown): '
-read -rs TUNNEL_TOKEN
-printf '\n'
-TUNNEL_TOKEN="$(printf '%s' "${TUNNEL_TOKEN}" | grep -Eo 'eyJ[A-Za-z0-9+/=_-]+' | head -n 1)"
-if [ -n "${TUNNEL_ID}" ] && printf '%s' "${TUNNEL_TOKEN}" | base64 -d 2>/dev/null | grep -qF "${TUNNEL_ID}"; then
-  printf '%s' "${TUNNEL_TOKEN}" | gcloud secrets versions add cloudflared-tunnel-token --data-file=-
-else
-  printf 'This is not the token of tunnel %s. Nothing was stored.\n' "${TUNNEL_ID}"
+if gke_load; then
+  gcloud secrets describe cloudflared-tunnel-token --project="${PROJECT_ID}" --format='value(name)'
+  M='bindings.members:ns/cloudflared/sa/external-secrets'
+  R='bindings.role=roles/secretmanager.secretAccessor'
+  gcloud projects get-iam-policy "${PROJECT_ID}" --flatten=bindings --filter="${M} AND ${R}" \
+    --format='value(bindings.condition.title,bindings.condition.expression)'
 fi
-unset TUNNEL_TOKEN
 ```
 
-It prints `Created version [1] of the secret [cloudflared-tunnel-token].`
+For each one that is missing, run its block. A block for something that exists is harmless: the secret's `create` says it exists, and the grant command changes nothing.
+
+The secret:
+
+```bash
+source ~/cloudflare-setup.env
+if gke_load; then
+  gcloud services enable secretmanager.googleapis.com --project="${PROJECT_ID}"
+  gcloud secrets create cloudflared-tunnel-token --project="${PROJECT_ID}" \
+    --replication-policy=user-managed --locations="${REGION}"
+fi
+```
+
+The grant:
+
+```bash
+source ~/cloudflare-setup.env
+if gke_load; then
+  pool="projects/${PROJECT_NUMBER}/locations/global/workloadIdentityPools/${PROJECT_ID}.svc.id.goog"
+  member="principal://iam.googleapis.com/${pool}/subject/ns/cloudflared/sa/external-secrets"
+  prefix="projects/${PROJECT_NUMBER}/secrets/cloudflared-"
+  cond="expression=resource.name.startsWith(\"${prefix}\"),title=eso-cloudflared"
+  gcloud projects add-iam-policy-binding "${PROJECT_ID}" --member="${member}" \
+    --role=roles/secretmanager.secretAccessor --condition="${cond}" --format=none
+fi
+```
+
+The first block prints a confirmation, and the grant block prints nothing.
+
+**Store the token** as a new version, from standard input, so it is never in a file, an argument or the history. The token is on the tunnel's **Overview** page, under **Tunnel token**; the tunnel's type shows as `cloudflared`. Order matters: **start the prompt first, then copy the token.** Copying anything later in this guide would replace the clipboard. So this is two blocks. Paste the first, and it waits at the prompt. Copy the token in the dashboard and paste it as **one line**, then press Enter:
+
+```bash
+printf 'Paste the tunnel token, then press Enter (nothing is shown): '
+read -rs TUNNEL_TOKEN
+```
+
+The text you copy may be a whole command, such as `cloudflared tunnel run --token ...`, and not the token alone. The second block takes the token out of it (it starts with `eyJ`) and checks that it holds the tunnel's ID. It stores the token only if the check passes and `gke_load` works; otherwise it prints `Nothing was stored` and ends. An empty paste is refused the same way.
+
+```bash
+source ~/cloudflare-setup.env
+cf_token_store
+```
+
+It prints `Created version [N] of the secret [cloudflared-tunnel-token].` (`N` is 1 the first time).
 
 **Apply the namespace, the store and the ExternalSecret,** then wait for the Secret:
 
 ```bash
-source "${GKE_SETUP_ENV}"
-kubectl apply -f deploy/cloudflared/namespace.yaml
-kubectl apply -f deploy/cloudflared/priorityclass.yaml
-kubectl -n cloudflared apply -f deploy/external-secrets/secretstore-secret-manager.yaml
-kubectl apply -f deploy/cloudflared/externalsecret.yaml
-kubectl -n cloudflared wait --for=condition=Ready externalsecret/tunnel-token --timeout=120s
-kubectl -n cloudflared get secret tunnel-token
+source ~/cloudflare-setup.env
+if gke_load; then
+  kubectl apply -f deploy/cloudflared/namespace.yaml
+  kubectl apply -f deploy/cloudflared/priorityclass.yaml
+  kubectl -n cloudflared apply -f deploy/external-secrets/secretstore-secret-manager.yaml
+  kubectl apply -f deploy/cloudflared/externalsecret.yaml
+  kubectl -n cloudflared wait --for=condition=Ready externalsecret/tunnel-token --timeout=120s
+  kubectl -n cloudflared get secret tunnel-token
+fi
 ```
 
 The wait prints `externalsecret.external-secrets.io/tunnel-token condition met`, and the last command lists the Secret `tunnel-token` with 1 data item. If the wait times out, run `kubectl -n cloudflared describe externalsecret tunnel-token`: a permission error means the grant above is missing or names another namespace.
@@ -549,18 +660,22 @@ The wait prints `externalsecret.external-secrets.io/tunnel-token condition met`,
 **Run the connector:**
 
 ```bash
-source "${GKE_SETUP_ENV}"
-kubectl apply -f deploy/cloudflared/deployment.yaml -f deploy/cloudflared/pdb.yaml
-kubectl -n cloudflared rollout status deployment/cloudflared --timeout=180s
+source ~/cloudflare-setup.env
+if gke_load; then
+  kubectl apply -f deploy/cloudflared/deployment.yaml -f deploy/cloudflared/pdb.yaml
+  kubectl -n cloudflared rollout status deployment/cloudflared --timeout=180s
+fi
 ```
 
 **Check:**
 
 ```bash
-source "${GKE_SETUP_ENV}"
-kubectl -n cloudflared get pods -o wide
-kubectl -n cloudflared logs deployment/cloudflared | grep -m 4 'Registered tunnel connection'
-kubectl get svc -A --field-selector spec.type=LoadBalancer
+source ~/cloudflare-setup.env
+if gke_load; then
+  kubectl -n cloudflared get pods -o wide
+  kubectl -n cloudflared logs deployment/cloudflared | grep -m 4 'Registered tunnel connection'
+  kubectl get svc -A --field-selector spec.type=LoadBalancer
+fi
 ```
 
 The first shows 2 Pods Running and Ready, ideally on different nodes. The second prints up to 4 lines, one per connection to a nearby Cloudflare data centre. The third prints `No resources found`: the cluster has no public entry point. In the dashboard the tunnel shows **Healthy**. Warnings about ICMP or UDP buffer sizes in the logs are harmless.
@@ -568,8 +683,10 @@ The first shows 2 Pods Running and Ready, ideally on different nodes. The second
 Now close the connector's network. Nothing may connect to it, and it may reach only DNS, the Cloudflare edge and the app namespaces:
 
 ```bash
-source "${GKE_SETUP_ENV}"
-kubectl apply -f deploy/cloudflared/networkpolicy.yaml
+source ~/cloudflare-setup.env
+if gke_load; then
+  kubectl apply -f deploy/cloudflared/networkpolicy.yaml
+fi
 ```
 
 - Port 7844 is the tunnel: QUIC over UDP, or HTTP/2 over TCP.
@@ -579,61 +696,77 @@ kubectl apply -f deploy/cloudflared/networkpolicy.yaml
 **Check:**
 
 ```bash
-source "${GKE_SETUP_ENV}"
-kubectl -n cloudflared rollout restart deployment/cloudflared
-kubectl -n cloudflared rollout status deployment/cloudflared --timeout=180s
-kubectl -n cloudflared logs deployment/cloudflared --since=3m | grep -c 'Registered tunnel connection'
-POD_IP="$(kubectl -n cloudflared get pod -l app=cloudflared -o jsonpath='{.items[0].status.podIP}')"
-kubectl -n default run np-probe --rm -i --restart=Never --image=busybox:1.37 -- wget -qO- -T 5 "http://${POD_IP}:2000/ready"
-printf 'exit=%s\n' "$?"
+source ~/cloudflare-setup.env
+if gke_load; then
+  kubectl -n cloudflared rollout restart deployment/cloudflared
+  kubectl -n cloudflared rollout status deployment/cloudflared --timeout=180s
+  kubectl -n cloudflared logs -l app=cloudflared --prefix --since=3m | grep -c 'Registered tunnel connection'
+  POD_IP="$(kubectl -n cloudflared get pod -l app=cloudflared -o jsonpath='{.items[0].status.podIP}')"
+  kubectl -n default run np-probe --rm -i --restart=Never --image=busybox:1.37 -- wget -qO- -T 5 "http://${POD_IP}:2000/ready"
+  printf 'exit=%s\n' "$?"
+fi
 ```
 
 The count is 1 or more: the connector still reaches Cloudflare. The probe times out and `exit=` is non-zero: nothing in the cluster can reach the connector.
 
-**If the rollout times out, or the count is `0`:** the policy blocks something the connector needs. Collect the evidence first, before you change anything:
+**If the rollout times out, or the count is `0`,** right after you applied the policy: the policy blocks something the connector needs. A rollout never takes the old Pods away before a new one is Ready, so after a time-out the old Pods usually still serve, and the tunnel is still **Healthy** in the dashboard. Look at it before you change anything. Collect the evidence first. A Pod that is Ready would hide the failing one in a plain `logs deployment/...`, so ask for every Pod by label, and for the last run of a Pod that restarted:
 
 ```bash
-source "${GKE_SETUP_ENV}"
-kubectl -n cloudflared get pods -o wide
-kubectl -n cloudflared get events --sort-by=.lastTimestamp
-kubectl -n cloudflared logs deployment/cloudflared --tail=40
+source ~/cloudflare-setup.env
+if gke_load; then
+  kubectl -n cloudflared get pods -o wide
+  kubectl -n cloudflared get events --sort-by=.lastTimestamp
+  kubectl -n cloudflared logs -l app=cloudflared --prefix --tail=40
+  kubectl -n cloudflared logs -l app=cloudflared --prefix --previous --tail=40
+fi
 ```
 
-Look for a DNS failure in the logs (the usual cause, see the DNS row of [section 15](#15-troubleshooting)). Then recover: delete the policy, so the connector works again, and restart it.
+The last command prints an error for a Pod that never restarted: that is fine. Look for a DNS failure (the usual cause, see the DNS row of [section 15](#15-troubleshooting)). Then:
+- **The tunnel is still Healthy:** nothing is down. Fix the cause, apply the policy again and repeat the check. Do not delete the policy.
+- **The tunnel is Down:** delete the policy, so the connector works again, then restart it:
 
 ```bash
-source "${GKE_SETUP_ENV}"
-kubectl -n cloudflared delete networkpolicy cloudflared
-kubectl -n cloudflared rollout restart deployment/cloudflared
-kubectl -n cloudflared rollout status deployment/cloudflared --timeout=180s
+source ~/cloudflare-setup.env
+if gke_load; then
+  kubectl -n cloudflared delete networkpolicy cloudflared
+  kubectl -n cloudflared rollout restart deployment/cloudflared
+  kubectl -n cloudflared rollout status deployment/cloudflared --timeout=180s
+fi
 ```
 
 Fix the cause, then apply the policy again and repeat the check. Until then the connector has no network policy: do not leave it that way.
 
-**Rotating the token.** The new token comes from the tunnel's **Overview** page: **Rotate token** (or **Refresh token**; the wording may differ). Start the prompt below first, then rotate and copy, as for the first store. The operator refreshes the Secret only every hour (`refreshInterval: 1h`), and the token reaches the Pod as an environment variable, so a running Pod never sees a new value. Restarting before the Secret has synced starts new Pods with the old token, and the rollout stalls on `Unauthorized`. The old token may stop working as soon as you rotate, so the connector can be down from the rotation until the restart below succeeds. So: add the new version, force a sync, wait for it, then restart.
+**Rotating the token.** The new token comes from the tunnel's **Overview** page: **Rotate token** (or **Refresh token**; the wording may differ). If the token may have been exposed, rotate with **Also disconnect existing replicas** ticked (see 8.2). A plain rotation leaves the connected replicas running, and they keep working until they restart. Start the first block below first, then rotate and copy, as for the first store. The operator refreshes the Secret only every hour (`refreshInterval: 1h`), and the token reaches the Pod as an environment variable, so a running Pod never sees a new value. Restarting before the Secret has synced starts new Pods with the old token, and the rollout stalls on `Unauthorized`. The old token may stop working as soon as you rotate, so the connector can be down from the rotation until the restart below succeeds. So: add the new version, force a sync, wait for it, then restart.
+
+```bash
+printf 'Paste the new tunnel token, then press Enter (nothing is shown): '
+read -rs TUNNEL_TOKEN
+```
 
 ```bash
 source ~/cloudflare-setup.env
-source "${GKE_SETUP_ENV}"
-printf 'Paste the new tunnel token, then press Enter (nothing is shown): '
-read -rs TUNNEL_TOKEN
-printf '\n'
-TUNNEL_TOKEN="$(printf '%s' "${TUNNEL_TOKEN}" | grep -Eo 'eyJ[A-Za-z0-9+/=_-]+' | head -n 1)"
-if [ -n "${TUNNEL_ID}" ] && printf '%s' "${TUNNEL_TOKEN}" | base64 -d 2>/dev/null | grep -qF "${TUNNEL_ID}"; then
-  printf '%s' "${TUNNEL_TOKEN}" | gcloud secrets versions add cloudflared-tunnel-token --data-file=-
-else
-  printf 'This is not the token of tunnel %s. Nothing was stored.\n' "${TUNNEL_ID}"
-fi
-unset TUNNEL_TOKEN
-OLD="$(kubectl -n cloudflared get externalsecret tunnel-token -o jsonpath='{.status.refreshTime}')"
-kubectl -n cloudflared annotate externalsecret tunnel-token force-sync="$(date +%s)" --overwrite
-for i in $(seq 1 30); do NEW="$(kubectl -n cloudflared get externalsecret tunnel-token -o jsonpath='{.status.refreshTime}')"; [ "${NEW}" != "${OLD}" ] && break; sleep 2; done
-printf 'before %s, after %s\n' "${OLD}" "${NEW}"
-kubectl -n cloudflared rollout restart deployment/cloudflared
-kubectl -n cloudflared rollout status deployment/cloudflared --timeout=120s
+cf_token_store
 ```
 
-If the block prints `This is not the token of tunnel ...`, nothing was stored: stop, and start again with the right token. Otherwise the annotate command prints `externalsecret.external-secrets.io/tunnel-token annotated`. The loop polls the ExternalSecret's `.status.refreshTime`, the time the operator last fetched the secret, for up to 60 seconds, and the `printf` shows two different timestamps, for example `before 2026-11-27T10:00:00Z, after 2026-11-27T10:03:12Z`: the new token is in the Secret. The rollout ends with `deployment "cloudflared" successfully rolled out`, and the tunnel shows **Healthy**. If the two timestamps are equal after 60 seconds, the sync did not happen: do not rely on the restart. Run `kubectl -n cloudflared describe externalsecret tunnel-token`, read the status message and events (a permission error means the grant of 8.3 is wrong), fix it, and repeat from the annotate line.
+If the second block prints `Nothing was stored`, stop: start again with the right token. Only if it printed `Created version`, run the sync and the restart:
+
+```bash
+source ~/cloudflare-setup.env
+if gke_load; then
+  OLD="$(kubectl -n cloudflared get externalsecret tunnel-token -o jsonpath='{.status.refreshTime}')"
+  kubectl -n cloudflared annotate externalsecret tunnel-token force-sync="$(date +%s)" --overwrite
+  for i in $(seq 1 30); do NEW="$(kubectl -n cloudflared get externalsecret tunnel-token -o jsonpath='{.status.refreshTime}')"; [ "${NEW}" != "${OLD}" ] && break; sleep 2; done
+  printf 'before %s, after %s\n' "${OLD}" "${NEW}"
+  if [ "${NEW}" != "${OLD}" ]; then
+    kubectl -n cloudflared rollout restart deployment/cloudflared
+    kubectl -n cloudflared rollout status deployment/cloudflared --timeout=120s
+  else
+    printf 'The sync did not happen. Nothing was restarted.\n'
+  fi
+fi
+```
+
+The annotate command prints `externalsecret.external-secrets.io/tunnel-token annotated`. The loop polls the ExternalSecret's `.status.refreshTime`, the time the operator last fetched the secret, for up to 60 seconds, and the `printf` shows two different timestamps, for example `before 2026-11-27T10:00:00Z, after 2026-11-27T10:03:12Z`: the new token is in the Secret. The rollout ends with `deployment "cloudflared" successfully rolled out`, and the tunnel shows **Healthy**. If the two timestamps are equal after 60 seconds, the sync did not happen, and the block restarts nothing. Run `kubectl -n cloudflared describe externalsecret tunnel-token`, read the status message and events (a permission error means the grant of 8.3 is wrong), fix it, and repeat from the annotate line.
 
 ### 8.4 A test hostname, behind Access first
 
@@ -642,12 +775,14 @@ If the block prints `This is not the token of tunnel ...`, nothing was stored: s
 Deploy a throwaway service:
 
 ```bash
-source "${GKE_SETUP_ENV}"
-kubectl create namespace edge-test
-kubectl label namespace edge-test tier=app-ns
-kubectl -n edge-test create deployment hello --image=nginxinc/nginx-unprivileged:stable-alpine --port=8080
-kubectl -n edge-test expose deployment hello --port=8080
-kubectl -n edge-test rollout status deployment/hello --timeout=180s
+source ~/cloudflare-setup.env
+if gke_load; then
+  kubectl create namespace edge-test
+  kubectl label namespace edge-test tier=app-ns
+  kubectl -n edge-test create deployment hello --image=nginxinc/nginx-unprivileged:stable-alpine --port=8080
+  kubectl -n edge-test expose deployment hello --port=8080
+  kubectl -n edge-test rollout status deployment/hello --timeout=180s
+fi
 ```
 
 **1. The Access application, before the route.** Go to **Zero Trust → Access controls → Applications → Create new application → Self-hosted and private → Add public hostname**. The field names may differ a little in your dashboard:
@@ -662,14 +797,14 @@ kubectl -n edge-test rollout status deployment/hello --timeout=180s
 
 The **Name** field defaults to the subdomain, which is `*` here. Set it to `lab`, or the application is listed as `*`.
 
-Save it. Open the application again and copy the address of its page from the browser. It holds `/self-hosted/` followed by the **application's ID**. A table on that page lists the application's policies, with their own IDs: do not take the ID from the table, that one is a policy's. The command takes the ID out of the pasted address:
+Save it, and open the application again. Its address in the browser holds `/self-hosted/` followed by the **application's ID**. A table on that page lists the application's policies, with their own IDs: do not take an ID from the table, those are policies'. Run the command first, then copy the address of the page and paste it at the prompt. The command takes the ID after `/self-hosted/`:
 
 ```bash
 source ~/cloudflare-setup.env
 cf_record_id ACCESS_APP_LAB_ID /self-hosted/
 ```
 
-It prints `ACCESS_APP_LAB_ID recorded:` and the ID. If it says the text is not an ID, the address in your dashboard has another shape: copy the ID by hand from the page, and record it with `cf_record`.
+It prints `ACCESS_APP_LAB_ID recorded:` and the ID. If it says it found no ID, the address in your dashboard has another shape: copy the ID from the page, and paste it alone at the prompt.
 
 Access applications are deny by default: this one protects every host one label under the lab domain, dev, qa, previews and anything else, and any host nobody has thought about, because no route or DNS record can make a hostname public that this wildcard covers. Don't create the wildcard on the production domain: it would cover `www` and the site too.
 
@@ -697,7 +832,7 @@ printf '%s\n' "${IP}"
 curl -sS -o /dev/null -w '%{http_code} %{redirect_url}\n' --resolve "${H}:443:${IP}" "https://${H}"
 ```
 
-The `printf` prints an IP address of Cloudflare's edge: an empty line means the route or its DNS record is missing. The `curl` prints `302` and a URL under `https://<team>.cloudflareaccess.com/`: anonymous visitors are sent to the login. After the wait, a plain `curl "https://hello.${LAB_DOMAIN}"` gives the same. In a browser, open `https://hello.<lab-domain>`, log in with the method you set up, and you see the nginx page. That's the whole flow working. A request that is not logged in never reached the Pod.
+The `printf` prints an IP address of Cloudflare's edge: an empty line means the route or its DNS record is missing, or the name-server lookup failed (run `printf '%s\n' "${NS}"`: it should print a name). The `curl` prints `302` and a URL under `https://<team>.cloudflareaccess.com/`: anonymous visitors are sent to the login. After the wait, a plain `curl "https://hello.${LAB_DOMAIN}"` gives the same. In a browser, open `https://hello.<lab-domain>`, log in with the method you set up, and you see the nginx page. That's the whole flow working. A request that is not logged in never reached the Pod.
 
 ### 8.5 Check the edge, end to end
 
@@ -727,7 +862,9 @@ Expected, in order:
 5. `TLS 1.1 refused by Cloudflare (right)`. Modern OpenSSL won't offer TLS 1.1 at its default security level, so the command lowers it for this one test.
 6. An issuer such as Google Trust Services or Let's Encrypt, and a future end date.
 
-If the first line is empty although the route exists, your resolver may still hold the "missing" answer from before the route (up to 30 minutes, see 8.4). Ask the zone's own name server instead: set `NS` and `IP` as in the check of 8.4, run `dig +short "${H}" "@${NS}"`, and add `--resolve "${H}:443:${IP}"` to the `curl` lines. The `openssl` lines need the name to resolve: wait.
+If the first line is empty although the route exists, your resolver may still hold the "missing" answer from before the route (up to 30 minutes, see 8.4). Ask the zone's own name server instead: set `NS` and `IP` as in the check of 8.4, then change the lines:
+- the `http://` `curl` gets `--resolve "${H}:80:${IP}"`, and each `https://` `curl` gets `--resolve "${H}:443:${IP}"`;
+- both `openssl` lines use `-connect "${IP}:443"` with the same `-servername "${H}"`.
 
 **Check:** all six match. Then remove the test:
 1. delete the `hello` route in the tunnel (keep the `lab` Access application);
@@ -736,8 +873,9 @@ If the first line is empty although the route exists, your resolver may still ho
 
 ```bash
 source ~/cloudflare-setup.env
-source "${GKE_SETUP_ENV}"
-kubectl delete namespace edge-test
+if gke_load; then
+  kubectl delete namespace edge-test
+fi
 dig +short "hello.${LAB_DOMAIN}"
 ```
 
@@ -757,9 +895,11 @@ docker buildx imagetools inspect "cloudflare/cloudflared:${CLOUDFLARED_VERSION}"
 The second line prints `sha256:<64 hex>`: the digest of the index. Edit the `image:` line of the manifest to `cloudflare/cloudflared:<version>@<digest>`, then apply it:
 
 ```bash
-source "${GKE_SETUP_ENV}"
-kubectl apply -f deploy/cloudflared/deployment.yaml
-kubectl -n cloudflared rollout status deployment/cloudflared --timeout=180s
+source ~/cloudflare-setup.env
+if gke_load; then
+  kubectl apply -f deploy/cloudflared/deployment.yaml
+  kubectl -n cloudflared rollout status deployment/cloudflared --timeout=180s
+fi
 ```
 
 The two replicas and the disruption budget keep the tunnel up while it rolls. Commit the change: the manifest records the version in use.
@@ -778,7 +918,7 @@ See [Cloudflare's tunnel notifications](https://developers.cloudflare.com/cloudf
 
 **The alert works.** In a real run the only node was replaced: the tunnel was down for about two minutes, and the alert email arrived.
 
-**Two replicas on one node are one failure.** The connector's two Pods spread over nodes only as a preference. On a one-node cluster, or when both land on the same node, they go down together, and so does the tunnel, whenever that node is replaced or drained. The fix is a second node. On a Spot lab cluster you can accept it: the alert tells you, and the tunnel returns when the node does.
+**Two replicas on one node are one failure.** The connector's two Pods spread over nodes only as a preference. On a one-node cluster, or when both land on the same node, they go down together, and so does the tunnel, whenever that node is replaced. (A planned drain respects the disruption budget, which keeps one Pod, and so waits for a node to take it.) The fix is a second node, and then `kubectl -n cloudflared rollout restart deployment/cloudflared`, so that a replica moves to it. On a Spot lab cluster you can accept it: the alert tells you, and the tunnel returns when the node does.
 
 ## 9. Access, hostnames and routes for the service
 
@@ -795,7 +935,7 @@ source ~/cloudflare-setup.env
 cf_record_id ACCESS_APP_PROD_ID /self-hosted/
 ```
 
-**Which tunnel carries production.** A tunnel belongs to one cluster. If production runs on its own cluster, in its own project, repeat 8.2, 8.3 and 8.7 there, with `GKE_SETUP_ENV` set to the production project's file ([GKE 2.4](./gke-cluster-setup.md#24-production-in-its-own-project)): that project's Secret Manager (its own `cloudflared-tunnel-token` secret and grant), and a tunnel named after that cluster, with its own connector. Production's routes (9.4) go into that tunnel, and the dev and qa routes into the non-production cluster's tunnel. The Zero Trust organisation, the `owner` policy and the Access applications are account-wide and are not repeated. With a single cluster, one tunnel carries every environment.
+**Which tunnel carries production.** A tunnel belongs to one cluster. If production runs on its own cluster, in its own project, repeat 8.2, 8.3 and 8.7 there, in a new terminal with `GKE_SETUP_ENV` set to the production project's file ([GKE 2.4](./gke-cluster-setup.md#24-production-in-its-own-project)): that project's Secret Manager (its own `cloudflared-tunnel-token` secret and grant), and a tunnel named after that cluster, with its own connector. Keep the two tunnels apart in the values file: in 8.2 record the production tunnel's ID with `cf_record_id PROD_TUNNEL_ID`, so that `TUNNEL_ID` stays the lab tunnel's. In 8.3, run `export TOKEN_TUNNEL_ID="${PROD_TUNNEL_ID}"` in that terminal before the token blocks, so that the check uses the production tunnel's ID, and `unset TOKEN_TUNNEL_ID` after. Production's routes (9.4) go into that tunnel, and the dev and qa routes into the non-production cluster's tunnel. The Zero Trust organisation, the `owner` policy and the Access applications are account-wide and are not repeated. With a single cluster, one tunnel carries every environment.
 
 **Check:**
 
@@ -863,26 +1003,32 @@ The first prints `302` and a `cloudflareaccess.com` URL: anonymous visitors go t
 | `qa` | `<lab-domain>` | `<SERVICE_NAME>-qa.<lab-domain>` |
 | `production` | `<prod-domain>` | `<SERVICE_NAME>.<prod-domain>` |
 
-Set it once per environment. With only the lab domain, skip the `production` line of each block below. The `drift-<env>` environments of the optional live-drift check don't exist yet; [GKE 12.6](./gke-cluster-setup.md#126-optional-the-live-drift-identity) sets the same value in them when you create them. Pass the repository explicitly.
+Set it once per environment. With only the lab domain, the blocks below skip the `production` line by themselves, because `DOMAIN` is empty. The `drift-<env>` environments of the optional live-drift check don't exist yet; [GKE 12.6](./gke-cluster-setup.md#126-optional-the-live-drift-identity) sets the same value in them when you create them. Pass the repository explicitly.
 
 **On a public repository, set it as a secret.** Anyone can read the logs there, and a variable is printed in clear; GitHub masks a secret ([Secret or variable](./platform-setup.md#secret-or-variable)):
 
 ```bash
 source ~/cloudflare-setup.env
-source "${GKE_SETUP_ENV}"
-gh secret set EDGE_DOMAIN --env dev --body "${LAB_DOMAIN}" -R "${GH_REPO}"
-gh secret set EDGE_DOMAIN --env qa --body "${LAB_DOMAIN}" -R "${GH_REPO}"
-gh secret set EDGE_DOMAIN --env production --body "${DOMAIN}" -R "${GH_REPO}"
+if gke_load && [ -n "${GH_REPO}" ] && [ -n "${LAB_DOMAIN}" ]; then
+  gh secret set EDGE_DOMAIN --env dev --body "${LAB_DOMAIN}" -R "${GH_REPO}"
+  gh secret set EDGE_DOMAIN --env qa --body "${LAB_DOMAIN}" -R "${GH_REPO}"
+  if [ -n "${DOMAIN}" ]; then
+    gh secret set EDGE_DOMAIN --env production --body "${DOMAIN}" -R "${GH_REPO}"
+  fi
+fi
 ```
 
 **On a private repository, or when the domain is public anyway, a variable is enough:**
 
 ```bash
 source ~/cloudflare-setup.env
-source "${GKE_SETUP_ENV}"
-gh variable set EDGE_DOMAIN --env dev --body "${LAB_DOMAIN}" -R "${GH_REPO}"
-gh variable set EDGE_DOMAIN --env qa --body "${LAB_DOMAIN}" -R "${GH_REPO}"
-gh variable set EDGE_DOMAIN --env production --body "${DOMAIN}" -R "${GH_REPO}"
+if gke_load && [ -n "${GH_REPO}" ] && [ -n "${LAB_DOMAIN}" ]; then
+  gh variable set EDGE_DOMAIN --env dev --body "${LAB_DOMAIN}" -R "${GH_REPO}"
+  gh variable set EDGE_DOMAIN --env qa --body "${LAB_DOMAIN}" -R "${GH_REPO}"
+  if [ -n "${DOMAIN}" ]; then
+    gh variable set EDGE_DOMAIN --env production --body "${DOMAIN}" -R "${GH_REPO}"
+  fi
+fi
 ```
 
 Each command prints a confirmation line. Set only one of the two: a secret wins over a variable of the same name. If you set the variable first on a public repository, delete it once the secret is set (`gh variable delete EDGE_DOMAIN --env dev -R "${GH_REPO}"`, and the same for `qa` and `production`), and delete the logs of the runs that printed it.
@@ -903,8 +1049,11 @@ config:
 - `TRUSTED_PROXY_CIDRS` is the cluster's Pod range, the source of the connector's traffic. Trusting a range trusts every Pod in it ([Security, Client IP](./security.md#client-ip)). Print it:
 
 ```bash
-source "${GKE_SETUP_ENV}"
-gcloud container clusters describe "${CLUSTER}" --location="${ZONE}" --format='value(clusterIpv4Cidr)'
+source ~/cloudflare-setup.env
+if gke_load; then
+  gcloud container clusters describe "${CLUSTER}" --project="${PROJECT_ID}" \
+    --location="${ZONE}" --format='value(clusterIpv4Cidr)'
+fi
 ```
 
 - `TRUST_CF_CONNECTING_IP: "true"` only because `cloudflared` is the only way in.
@@ -994,9 +1143,9 @@ The web app keeps calling `/api` on its own origin either way. The `api` host is
 
 ### 9.6 The first deploys, and launch
 
-> **Do now.** After the pipeline's first deploy.
+> **Do now.** Before and after the pipeline's first deploy.
 
-With `EDGE_DOMAIN` set per environment (9.3) and the routes in place, a push deploys dev, then qa, then production ([CI/CD](./ci-cd.md#deploy-chain)); it verifies each rollout and smoke tests it through a port-forward. Each environment's deployment links `DEPLOY_URL`. A deploy that fails the placeholder guard names `EDGE_DOMAIN` when it is missing in that environment.
+With `EDGE_DOMAIN` set per environment (9.3) and the routes in place, a push to `main` deploys dev, then qa, and a `v*` tag adds production ([CI/CD](./ci-cd.md#deploy-chain)); each deploy verifies each rollout and smoke tests it through a port-forward. Each environment's deployment links `DEPLOY_URL`. A deploy that fails the placeholder guard names `EDGE_DOMAIN` when it is missing in that environment.
 
 **The order that worked in a real run on dev and qa.** Go one environment at a time:
 1. **Settings and secrets, per environment:** the cluster variables and secrets of [Platform Setup](./platform-setup.md#variables-and-secrets), and `EDGE_DOMAIN` and the app's settings of 9.3. The Access application and the routes (8.4, 9.4) exist.
@@ -1016,7 +1165,7 @@ With `EDGE_DOMAIN` set per environment (9.3) and the routes in place, a push dep
 
 ## 10. Static hosting for your site: prove the deploy token
 
-> **Do now.**
+> **Do now.** Skip it if you use only the lab domain: it needs the token of 7.2.
 
 Cloudflare's current recommendation for new static sites is **Workers with static assets**; Pages still works. Requests for static assets are free and unlimited. The real deploy of your site comes with its pipeline. This step only proves that the `ci-site-deploy` token from section 7 can deploy, by publishing and then deleting a one-page site on your `workers.dev` subdomain.
 
@@ -1182,7 +1331,7 @@ These are list prices from 2026; check Cloudflare's pricing pages.
 | Cloudflare Access | free for up to 50 users |
 | Workers static assets | static asset requests free; script requests free up to 100,000 a day |
 | R2 | 10 GB-month of storage free, then about $0.015 per GB-month; egress free |
-| Cluster nodes for the environments | the largest item, and not Cloudflare's. In one real run, dev, qa and the system Pods together requested about 3.6 CPU and 12.4 GB of memory; two nodes of about 3.9 CPU and 12.8 GB allocatable in total were almost full, and the autoscaler kept a third. One measurement, not a rule: price your own nodes on the cloud provider's page (section 9.6) |
+| Cluster nodes for the environments | a cost outside Cloudflare. In one real run, dev, qa and the system Pods together requested about 3.6 CPU and 12.4 GB of memory; two nodes of about 3.9 CPU and 12.8 GB allocatable in total were almost full, and the autoscaler kept a third. One measurement, not a rule: price your own nodes on the cloud provider's page (section 9.6) |
 
 ## 15. Troubleshooting
 
@@ -1201,16 +1350,15 @@ These are list prices from 2026; check Cloudflare's pricing pages.
 | Logs show connection timeouts on port 7844 | outbound traffic blocked | check Cloud NAT (GKE guide, section 6), and the egress rules of `deploy/cloudflared/networkpolicy.yaml` |
 | A host returns **502 Bad Gateway** | the tunnel can't reach the Service | check that the Service URL matches `http://<svc>.<namespace>.svc.cluster.local:<port>`, that the Pod is Ready, that the target namespace carries the label `tier=app-ns` (the connector's policy blocks any other), and that no NetworkPolicy in it blocks the `cloudflared` namespace |
 | `/apix` or `/x/api` reaches the backend | a route's path is unanchored | enter the path as NOTES prints it, `^/api(/\|$)`, not `/api` (9.4) |
-| The app shows where the API should answer, or the API shows the app | routes are in the wrong order, or the catch-all is not last | delete and re-add the routes in NOTES' order, the catch-all last (9.4) |
+| The app shows where the API should answer, or the API shows the app | routes are in the wrong order, or the catch-all is not last | drag the routes into NOTES' order, the catch-all last (9.4) |
 | **Error 1033** | no connector is online for that tunnel | `kubectl -n cloudflared get pods`; see the rows above |
 | **Error 1016**, origin DNS error | the hostname was routed before the tunnel existed, or to a deleted tunnel | delete and re-add the route |
 | `dig` still answers after the route is deleted | a deleted route does not always delete its DNS record | delete the CNAME under **DNS → Records** |
 | Too many redirects | the origin redirects to HTTPS while the tunnel speaks HTTP | point the route at the Service's HTTP port, and leave redirects to Cloudflare |
-| The connector's rollout times out, or has no `Registered tunnel connection`, after the NetworkPolicy of 8.3; the logs hold a lookup that times out (the usual form is `lookup region1.v2.argotunnel.com ... i/o timeout`; the exact text may differ) | DNS cannot be reached: on a cluster with NodeLocal DNSCache the `node-local-dns` Pod answers lookups sent to the kube-dns address, and an old policy allowed only `kube-dns`. The shipped manifest allows both | pull the current `deploy/cloudflared/networkpolicy.yaml`, apply it, restart the connector. To get the tunnel back first, collect the evidence, then delete the policy (8.3) |
+| Right after the NetworkPolicy of 8.3, the connector's rollout times out, or has no `Registered tunnel connection`; the logs of a Pod hold a lookup that times out (the usual form is `lookup region1.v2.argotunnel.com ... i/o timeout`; the exact text may differ) | DNS cannot be reached: on a cluster with NodeLocal DNSCache the `node-local-dns` Pod answers lookups sent to the kube-dns address, and an old policy allowed only `kube-dns`. The shipped manifest allows both | collect the evidence first (`kubectl -n cloudflared logs -l app=cloudflared --prefix --tail=40`, the Pods, the events: 8.3). The old Pods usually still serve, so if the tunnel is **Healthy**, pull the current `deploy/cloudflared/networkpolicy.yaml`, apply it and restart. Delete the policy only if the tunnel is **Down** (8.3) |
 | A new host answers `NXDOMAIN` or fails on your computer, but the route exists | the host was looked up before its route existed, and the resolver remembers the missing name for up to 30 minutes (the zone's SOA minimum) | ask the zone's own name server and use `curl --resolve` (8.4); wait, or try another resolver |
-| `kubectl rollout status` of the connector times out, or the count of connections is `0` | the NetworkPolicy blocks something, or the new Pods cannot start | collect first: `kubectl -n cloudflared get pods -o wide`, `get events --sort-by=.lastTimestamp`, `logs deployment/cloudflared --tail=40`. Then recover: `kubectl -n cloudflared delete networkpolicy cloudflared`, restart, find the cause (the DNS row above), apply again (8.3) |
 | `gh api` on a deploy log prints nothing, or an error about escape sequences | the CLI refuses a log that holds terminal escape sequences unless you pass `--allow-escape-sequences`. An empty output is **not** a clean scan | run it again with `--allow-escape-sequences`, send the output through `cat -v` or a file, and then search it for identifying values (9.6, step 4) |
-| A rollback or another `deploy-ops` run shows **Cancelled** though nobody cancelled it | operations of one environment share a queue: GitHub keeps one running and one waiting run, and a newer run cancels the waiting one. Three started together ran the first and the third | start them one at a time and wait for each to end ([CI/CD](./ci-cd.md#one-operation-at-a-time)); start the cancelled one again |
+| A rollback or another `deploy-ops` run shows **Cancelled** though nobody cancelled it | a newer run cancelled it while it waited | start them one at a time ([CI/CD](./ci-cd.md#one-operation-at-a-time)), then start the cancelled one again |
 | A deploy fails the placeholder guard on `edge.hosts.root` | `EDGE_DOMAIN` is not set in that GitHub environment | set it (9.3) |
 | Wrangler `compatibility_date` error | the date is in the future in UTC | use yesterday's UTC date, as in section 10 |
 | Wrangler `403` / `Authentication error` | the token is missing a permission or the right zone | compare with 7.1; check the zone is selected under **Zone Resources** |

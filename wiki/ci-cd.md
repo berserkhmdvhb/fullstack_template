@@ -146,7 +146,7 @@ Every Helm wait of a deploy path is below the backend's `rollout.progressDeadlin
 
 ### One operation at a time
 
-Run one [`deploy-ops.yml`](../.github/workflows/deploy-ops.yml) operation at a time for an environment, and wait for it to end before you start the next. The runs of one environment share a queue, and GitHub keeps one running run and one waiting run per queue: a newer run cancels the waiting one. In a real run, three operations started together ran the first and the third, and the second ended as cancelled. A deploy of the same environment waits in the same way.
+Run one [`deploy-ops.yml`](../.github/workflows/deploy-ops.yml) operation at a time for an environment, and wait for it to end before you start the next. The runs of one environment share a queue, and GitHub keeps one running run and one waiting run per queue: a newer run cancels the waiting one. In a real run, three operations started together ran the first and the third, and the second ended as cancelled. The queue is shared with the deploy jobs of that environment (`deploy-<env>`): a newer operation can cancel a waiting deploy job, and a newer deploy can cancel a waiting rollback.
 
 ### Proven on kind
 
