@@ -31,13 +31,16 @@ tools() {
 }
 
 @test "mise runs from the repository root with repo-local dirs, whatever the caller exports" {
+  # The stub prints its whole environment, which holds the branch name on CI (GITHUB_HEAD_REF): the markers are
+  # words that no branch name contains.
+  local marker=caller-value-must-not-reach-mise
   stub_mise_archive
   tools bash "$PROJ/scripts/tools.sh" install mise
   [ "$status" -eq 0 ]
   cd /
   run env PINS="$PROJ/tools/pins.tsv" TOOLS_DIR="$TOOLS" \
-    MISE_DATA_DIR=/elsewhere MISE_CONFIG_DIR="$HOME/.config/mise" MISE_GLOBAL_CONFIG_FILE="$HOME/.config/mise/config.toml" \
-    GITHUB_TOKEN=secret MISE_GITHUB_TOKEN=secret GH_TOKEN=secret \
+    MISE_DATA_DIR="/$marker" MISE_CONFIG_DIR="$HOME/.config/mise" MISE_GLOBAL_CONFIG_FILE="$HOME/.config/mise/config.toml" \
+    GITHUB_TOKEN="$marker" MISE_GITHUB_TOKEN="$marker" GH_TOKEN="$marker" \
     MISE_NODE_VERSION=20.0.0 MISE_JOBS=1 MISE_EXPERIMENTAL=1 \
     bash "$PROJ/scripts/tools.sh" mise
   [ "$status" -eq 0 ]
@@ -47,9 +50,8 @@ tools() {
   [[ "$output" == *"MISE_SYSTEM_CONFIG_FILE=$TOOLS/mise/"* ]]
   [[ "$output" == *"MISE_CEILING_PATHS=$HOME"$'\n'* ]]
   [[ "$output" == *"MISE_OVERRIDE_CONFIG_FILENAMES=mise.toml"* ]]
-  [[ "$output" != *secret* ]]
+  [[ "$output" != *"$marker"* ]]
   [[ "$output" != *MISE_NODE_VERSION* && "$output" != *MISE_JOBS* && "$output" != *MISE_EXPERIMENTAL* ]]
-  [[ "$output" != *"/elsewhere"* ]]
 }
 
 @test "nothing is written to the home directory" {
