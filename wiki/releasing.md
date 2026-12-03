@@ -122,11 +122,11 @@ make test-coverage
 
 Before merging the release pull request, cut [`CHANGELOG.md`](../CHANGELOG.md) in a pull request of its own:
 
-1. rename `## [Unreleased]` to `## [<version>] — <date>`, the version the release pull request proposes (a pre-release, `1.2.3-rc.1`, needs its own heading) and the day you expect to merge it. In an adopted copy, remove the template's version headings first: they would let an uncut version pass;
+1. rename `## [Unreleased]` to `## [<version>] — <date>`, the version the release pull request proposes (a pre-release, `1.2.3-rc.1`, needs its own heading) and the day you expect to merge it. In an adopted copy, remove the template's version sections (heading and entries) first: its headings would let an uncut version pass;
 2. open a fresh `## [Unreleased]` above it (keep its comment);
 3. refresh [`release-notes-template.md`](./release-notes-template.md) from the new block.
 
-Do it first: the release pull request's CI fails until the heading is on `main` (`test_release_versions.py` checks the manifest's version against the changelog's headings), and release-please then refreshes the release pull request. If it is not refreshed (a merge whose commit type the changelog hides, such as `docs`, does not refresh it), use **Update branch** on the pull request, or add and remove a label: that is a new event, whereas a re-run replays the old merge commit.
+Do it first: the release pull request's CI fails until the heading is on `main` (`test_release_versions.py` checks the manifest's version against the changelog's headings), and release-please then refreshes the release pull request. If it is not refreshed (a merge whose commit type the changelog hides, such as `docs`, does not refresh it), add and remove a label on the release pull request (a new event; a re-run replays the old merge commit), or use **Update branch**, where the repository shows it.
 
 ### 3. Review the release pull request
 
