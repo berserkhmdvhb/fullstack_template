@@ -144,6 +144,10 @@ flowchart LR
 
 Every Helm wait of a deploy path is below the backend's `rollout.progressDeadlineSeconds`, or a retry after a failed first install fails on a stale `ProgressDeadlineExceeded` ([Proven on kind](./database.md#proven-on-kind)); [`tests/supply_chain/test_deploy_timeouts.py`](../tests/supply_chain/test_deploy_timeouts.py) checks each. Keep a `HELM_TIMEOUT` you set below it too.
 
+### One operation at a time
+
+Run one [`deploy-ops.yml`](../.github/workflows/deploy-ops.yml) operation at a time for an environment, and wait for it to end before you start the next. The runs of one environment share a queue, and GitHub keeps one running run and one waiting run per queue: a newer run cancels the waiting one. In a real run, three operations started together ran the first and the third, and the second ended as cancelled. A deploy of the same environment waits in the same way.
+
 ### Proven on kind
 
 The kind job is one definition with a matrix of six jobs. Each runs the shared setup (tools, cluster, `kind-deploy.sh`) and then only its group's suites; the matrix in [`reusable-kind.yml`](../.github/workflows/reusable-kind.yml) is the one place that names them, and each suite's step runs when its id is in the job's list. A test keeps the legs equal to `tools/kind-nodes.tsv`, the newest groups' suites equal to the newest leg's full list with each in exactly one group, and the floor's equal to its list. The concurrency group names the leg and the group, so one run's jobs never cancel each other.

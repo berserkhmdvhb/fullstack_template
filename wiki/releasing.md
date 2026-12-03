@@ -167,7 +167,8 @@ release-please writes the draft's notes from the commit titles, and `release-ass
 - Added new NetworkPolicy rules
 ```
 
-4. Publish it. Immutable releases freeze it, assets included
+4. Publish it. Immutable releases freeze it, assets included. What is frozen: the **files** attached to the release and the **tag**. What stays editable: the **title**, the **notes**, and the label **Latest** or **Pre-release**. On the release's edit page, the **Release label** choice offers **None**, **Pre-release** and **Latest** (the wording may differ).
+5. Check it: `gh release verify vX.Y.Z` (with your tag) checks the release's attestation.
 
 > A pre-filled template for the next release lives at
 > [`release-notes-template.md`](./release-notes-template.md). Copy its category bodies from the
@@ -184,6 +185,12 @@ release-please writes the draft's notes from the commit titles, and `release-ass
 
 1. **helm-checks** — lints and renders the chart (validation gate)
 2. **deploy-dev**, **deploy-qa**, **deploy-production** — `helm upgrade --install` by image digest, migrations through the per-revision Job, verify, smoke test, and a rollback to the recorded revision if verify or smoke fails
+
+### Deploys and their switches
+
+- **Switch deploys off before the merge.** A run that exists keeps the `DEPLOY_ENABLED` value it read, so changing it later stops nothing. To stop a run, cancel it ([Platform Setup](./platform-setup.md#switching-deploys-off)).
+- **A `v*` tag with deploys on reaches the production job.** It waits for the `production` environment's reviewer, whatever `DEPLOY_ENVS` says: that list can only drop `qa`. If you do not want production, reject the deployment there. The run then ends as failed, although the release files (images, signatures, assets) are complete.
+- **Run one `deploy-ops` operation at a time** for an environment ([CI/CD](./ci-cd.md#one-operation-at-a-time)).
 
 ### Manual Deployment (if needed)
 
