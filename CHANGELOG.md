@@ -9,6 +9,10 @@ All notable changes to this project, following [Keep a Changelog](https://keepac
 <!-- Future changes accumulate here. When cutting a release, rename this heading to the
      version + date and open a fresh [Unreleased] above it (see wiki/releasing.md). -->
 
+### Changed
+
+- **The release pull request's CI fails until the changelog is cut.** A test compares the manifest's version with the changelog's headings, and cutting the changelog is a step of its own before the merge ([Creating a Release](./wiki/releasing.md#2-cut-the-changelog)).
+
 ### Fixed
 
 - **ZAP findings now reach code scanning.** Every upload was refused because the SARIF named the tested URL as the file, and code scanning accepts only repository files. Each rule now has one result that points at `infra/security/config.yaml`, with the tested addresses in the message. The first accepted run opens alerts for the existing ZAP findings.
