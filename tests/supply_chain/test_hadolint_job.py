@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from tests.supply_chain._workflows import REPO, workflow
+from tests.supply_chain._workflows import OPEN_PR_GUARD, REPO, workflow
 
 
 def job() -> dict[str, Any]:
@@ -21,7 +21,7 @@ def test_hadolint_job_is_blocking_and_always_runs() -> None:
     j = job()
     assert "continue-on-error" not in j
     assert all("continue-on-error" not in s for s in j["steps"])
-    assert "if" not in j
+    assert j.get("if", OPEN_PR_GUARD) == OPEN_PR_GUARD
     assert "needs" not in j
 
 

@@ -7,6 +7,7 @@ from typing import Any
 
 from tests.supply_chain._workflows import (
     ACTIONS,
+    OPEN_PR_GUARD,
     REPO,
     WORKFLOWS,
     all_files,
@@ -33,8 +34,79 @@ def test_ci_triggers_and_concurrency() -> None:
     assert set(ci["on"]) == {"pull_request", "push", "workflow_dispatch"}
     assert ci["on"]["push"]["branches"] == ["main"]
     assert ci["on"]["push"]["tags"] == ["v*"]
-    assert ci["concurrency"]["group"] == "${{ github.workflow }}-${{ github.ref }}"
     assert "pull_request" in str(ci["concurrency"]["cancel-in-progress"])
+
+
+def _evaluate(expression: str, context: dict[str, Any]) -> str:
+    """Evaluate a `${{ }}` text of the forms ci.yml's group uses (contexts, ==, &&, ||, format)."""
+
+    def segment(match: re.Match[str]) -> str:
+        code = match.group(1).replace("&&", " and ").replace("||", " or ")
+        code = code.replace("github.", "github_.")
+        names = {"github_": _Ctx(context["github"]), "format": _format}
+        return str(eval(code, {"__builtins__": {}}, names))  # noqa: S307
+
+    return re.sub(r"\$\{\{(.*?)\}\}", segment, expression)
+
+
+def _format(text: str, *args: object) -> str:
+    return text.format(*args)
+
+
+class _Ctx:
+    """Attribute access over a dict; a missing key is null, as in Actions."""
+
+    def __init__(self, data: dict[str, Any]) -> None:
+        self._data = data
+
+    def __getattr__(self, name: str) -> object:
+        value = self._data.get(name)
+        return _Ctx(value) if isinstance(value, dict) else value
+
+
+def _group(event: str, ref: str, number: int | None = None) -> str:
+    github: dict[str, Any] = {"workflow": "CI", "event_name": event, "ref": ref}
+    if number is not None:
+        github["event"] = {"pull_request": {"number": number}}
+    return _evaluate(workflow("ci.yml")["concurrency"]["group"], {"github": github})
+
+
+def test_ci_concurrency_group_is_never_shared_by_a_pull_request_and_a_push() -> None:
+    pr_events = [
+        _group("pull_request", "refs/pull/7/merge", 7),
+        _group("pull_request", "refs/pull/7/merge", 7),
+        _group("pull_request", "refs/pull/8/merge", 8),
+        _group("pull_request", "refs/heads/main", 7),  # a merged pull request's later event
+    ]
+    others = [
+        _group("push", "refs/heads/main"),
+        _group("push", "refs/tags/v1.2.3"),
+        _group("workflow_dispatch", "refs/heads/main"),
+    ]
+    assert pr_events[0] == pr_events[1] == pr_events[3]
+    assert pr_events[0] != pr_events[2]
+    assert not set(pr_events) & set(others)
+    assert others[0] != others[1]
+
+
+def test_ci_jobs_do_not_run_for_a_pull_request_that_is_not_open() -> None:
+    """A label change after a merge must run nothing. Every job carries the open check, or needs a
+    job that does (a skipped need skips the job); `CI OK` carries it, so it ends skipped."""
+    guard = OPEN_PR_GUARD
+    jobs = workflow("ci.yml")["jobs"]
+
+    def guarded(name: str) -> bool:
+        cond = str(jobs[name].get("if", ""))
+        if guard in cond:
+            return True
+        if re.search(r"always\(\)|cancelled\(\)|failure\(\)", cond):
+            return False
+        needs = jobs[name].get("needs", [])
+        needs = [needs] if isinstance(needs, str) else needs
+        return any(guarded(n) for n in needs)
+
+    assert [n for n in jobs if not guarded(n)] == []
+    assert "always()" in jobs["ci-ok"]["if"], "it must still judge the jobs it needs"
 
 
 def test_ci_jobs_and_changes_outputs() -> None:
@@ -44,7 +116,7 @@ def test_ci_jobs_and_changes_outputs() -> None:
     assert jobs["backend"]["needs"] == "changes"
     assert jobs["backend"]["uses"] == "./.github/workflows/reusable-backend.yml"
     assert "needs" not in jobs["repo"], "the repo job is not path-filtered"
-    assert "if" not in jobs["repo"]
+    assert jobs["repo"]["if"] == OPEN_PR_GUARD
 
 
 def test_reusable_backend_jobs() -> None:

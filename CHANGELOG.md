@@ -13,6 +13,7 @@ All notable changes to this project, following [Keep a Changelog](https://keepac
 
 - **ZAP findings now reach code scanning.** Every upload was refused because the SARIF named the tested URL as the file, and code scanning accepts only repository files. Each rule now has one result that points at `infra/security/config.yaml`, with the tested addresses in the message. The first accepted run opens alerts for the existing ZAP findings.
 - **A refused upload is reported as refused.** The follow-up step said "code scanning is not available" for any failure. It now tells a refused or unprocessed file (an error line, and a failed run for DAST only) from an upload that was not possible (the warning, as before) ([CI/CD](./wiki/ci-cd.md)).
+- **A label change on a merged pull request no longer cancels the release run.** CI now keys its concurrency group on the pull request number, and runs no job for a pull request that is not open ([CI/CD](./wiki/ci-cd.md)).
 
 ## [4.1.0] — 2026-12-03
 

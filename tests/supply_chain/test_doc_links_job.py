@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 import tomllib
 
-from tests.supply_chain._workflows import REPO, workflow
+from tests.supply_chain._workflows import OPEN_PR_GUARD, REPO, workflow
 
 
 def test_the_config_keeps_the_check_offline_and_uncached() -> None:
@@ -33,7 +33,7 @@ def test_the_repo_job_runs_the_link_check_behind_ci_ok() -> None:
     jobs = workflow("ci.yml")["jobs"]
     repo = jobs["repo"]
     assert "repo" in jobs["ci-ok"]["needs"]
-    assert "if" not in repo
+    assert repo.get("if", OPEN_PR_GUARD) == OPEN_PR_GUARD
     assert "continue-on-error" not in repo
     steps = [s for s in repo["steps"] if s.get("run") == "make docs-links"]
     assert len(steps) == 1, "the repo job runs `make docs-links` once"

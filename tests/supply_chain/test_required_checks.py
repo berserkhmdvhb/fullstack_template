@@ -77,7 +77,9 @@ def test_ci_ok_needs_every_blocking_job() -> None:
     gate = jobs["ci-ok"]
     assert gate["name"] == "CI OK"
     assert set(gate["needs"]) == set(jobs) - {"ci-ok"}
-    assert gate["if"].strip() == "always()"
+    assert gate["if"].replace(" ", "") == (
+        "${{always()&&(github.event_name!='pull_request'||github.event.pull_request.state=='open')}}"
+    )
     assert gate["permissions"] == {"contents": "read"}
     assert gate["timeout-minutes"] <= CI_OK_MAX_TIMEOUT_MINUTES
 

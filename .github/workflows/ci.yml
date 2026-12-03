@@ -3,7 +3,8 @@ name: CI
 on:
   # labeled and unlabeled re-run the whole workflow (every job runs as on any other pull request event): the
   # api-compat job reads the breaking-change label, and a label change must never leave the test jobs out of
-  # `CI OK`. No job's `if:` looks at the event action.
+  # `CI OK`. No job's `if:` looks at the event action; the jobs look at the pull request's state: a label change
+  # on a pull request that is already merged or closed runs nothing (a skipped `CI OK` is neutral).
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled]
   push:
@@ -14,12 +15,15 @@ on:
 permissions: {}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # A pull request's later events (a label change after the merge) carry the base branch as `github.ref`, so a pull
+  # request keys on its number and never joins a push's group.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
     name: Changed paths
+    if: (github.event_name != 'pull_request' || github.event.pull_request.state == 'open')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -114,6 +118,7 @@ jobs:
 
   # Always runs (no paths gate): lints and renders the chart for every values file.
   chart:
+    if: (github.event_name != 'pull_request' || github.event.pull_request.state == 'open')
     permissions:
       contents: read
     uses: ./.github/workflows/reusable-chart.yml
@@ -130,13 +135,14 @@ jobs:
   # It waits for the gates above, but a skipped gate does not stop it.
   live:
     needs: [changes, backend, frontend]
-    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && (needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true') }}
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true') }}
     permissions:
       contents: read
     uses: ./.github/workflows/reusable-live.yml
 
   # Always runs (no paths gate). The grants are the union of what security.yml's jobs need.
   security:
+    if: (github.event_name != 'pull_request' || github.event.pull_request.state == 'open')
     permissions:
       contents: read
       security-events: write  # upload SARIF to code scanning
@@ -144,6 +150,7 @@ jobs:
     uses: ./.github/workflows/security.yml
 
   repo:
+    if: (github.event_name != 'pull_request' || github.event.pull_request.state == 'open')
     name: Shell, secrets and security tests
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -190,6 +197,7 @@ jobs:
 
   # Blocking, always runs: every tracked Dockerfile through the pinned hadolint (scripts/tools.sh).
   hadolint:
+    if: (github.event_name != 'pull_request' || github.event.pull_request.state == 'open')
     name: Dockerfile lint (hadolint)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -221,6 +229,7 @@ jobs:
   # breaking change unless the pull request carries the `breaking-change` label. Only users with triage permission
   # or above can add a label (wiki/api-lifecycle.md). On a push the script skips with a summary line.
   api-compat:
+    if: (github.event_name != 'pull_request' || github.event.pull_request.state == 'open')
     name: API compatibility (oasdiff)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -242,6 +251,7 @@ jobs:
 
   # Blocking, always runs (no paths gate): the hardening lint, actionlint and zizmor over .github/.
   workflows:
+    if: (github.event_name != 'pull_request' || github.event.pull_request.state == 'open')
     name: Workflow hardening
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -281,6 +291,7 @@ jobs:
   # which need more tools, a second install and the Playwright browser. No cache: every tool and package installs
   # fresh from its pin and lock file, as in a new repository.
   adopted:
+    if: (github.event_name != 'pull_request' || github.event.pull_request.state == 'open')
     name: Adopted copy
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -501,11 +512,13 @@ jobs:
   # wiki/github-repository-settings.md). Only backend, frontend, live, pins and docs-site may be skipped, and only on a pull
   # request (their path filter); image-plan, images and kind may be skipped on any event (they run on pull
   # requests only, behind their path filters), but never fail; everything else (api-compat included) must succeed, and so must `changes`, or the filter never ran.
+  # On a pull request that is not open nothing runs and this job is skipped: a skipped job passes a required check,
+  # and a pull request that is already merged or closed has no check left to gate.
   # `live` is advisory on pull requests, so its result is ignored there instead of relying on how
   # continue-on-error surfaces through a called workflow.
   ci-ok:
     name: CI OK
-    if: always()
+    if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') }}
     needs: [changes, chart, backend, frontend, live, security, repo, hadolint, api-compat, workflows, adopted, pins, image-plan, images, kind, docs-site]
     runs-on: ubuntu-24.04
     timeout-minutes: 5

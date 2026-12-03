@@ -13,6 +13,8 @@ if TYPE_CHECKING:
     import pytest
 
 REPO = Path(__file__).resolve().parent.parent.parent
+# The `if:` of ci.yml's jobs that need no other job: a pull request that is not open runs nothing.
+OPEN_PR_GUARD = "(github.event_name != 'pull_request' || github.event.pull_request.state == 'open')"
 WORKFLOWS = REPO / ".github" / "workflows"
 ACTIONS = REPO / ".github" / "actions"
 DOCKER_PIN = re.compile(r"^docker://\S+@sha256:[0-9a-f]{64}$")
