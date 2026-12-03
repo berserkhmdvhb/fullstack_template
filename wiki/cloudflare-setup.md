@@ -137,9 +137,14 @@ Identifiers such as the account ID, zone IDs and the tunnel ID aren't secrets. K
 
 This file is also the **inventory** that a later infrastructure-as-code import needs. It stays on your machine, untracked, readable by you only, and every later step that creates something with an ID adds it here.
 
+If `~/cloudflare-setup.env` exists already, this block keeps it as it is and changes nothing. A first run creates it with mode `600`.
+
 ```bash
+if [ -e ~/cloudflare-setup.env ]; then
+  printf 'The file exists: it is kept, nothing changed.\n'
+else
 install -m 600 /dev/null ~/cloudflare-setup.env
-cat > ~/cloudflare-setup.env <<'EOF'
+cat >| ~/cloudflare-setup.env <<'EOF'
 export DOMAIN=""
 export LAB_DOMAIN=""
 export CF_ACCOUNT_ID=""
@@ -150,6 +155,7 @@ export TUNNEL_ID=""
 export PREVIEW_DOMAIN=""
 EOF
 chmod 600 ~/cloudflare-setup.env
+fi
 ```
 
 **Record every value with a command, never by editing the file.** A value pasted twice with `>>` leaves two lines for the same name, and a placeholder left in quotes is saved as if it were a value. These functions go into the file itself, so every `source ~/cloudflare-setup.env` loads them, also in a new terminal:
@@ -240,7 +246,7 @@ source ~/cloudflare-setup.env
 - `cf_record_id NAME` asks for an address or an ID and records the **last** ID (a UUID) in the text. `cf_record_id NAME /marker/` records the **first** ID after `/marker/`, for an address that holds more than one ID; if the text has no `/marker/`, it accepts only a bare ID and nothing else. It records nothing if it finds none.
 - `cf_record_hex NAME` records an account or zone ID, and only if it is 32 characters of `0-9a-f`. `cf_record_domain NAME` records a domain name, and refuses an empty value or a placeholder.
 - `gke_load` loads the file `GKE_SETUP_ENV` names, and stops with a message if it is not set (2.1). The blocks that touch the cluster or the cloud project run only if it succeeds. `cf_token_store` is used in 8.3.
-- Re-running the first block empties the file. If it exists already, run only the second block. These functions ask a question: **paste one command at a time**, answer, then paste the next, because a prompt would read the next pasted line as its answer.
+- The first block never replaces an existing file. If the file exists already, run only the second block. These functions ask a question: **paste one command at a time**, answer, then paste the next, because a prompt would read the next pasted line as its answer.
 
 Now record your domains, replacing nothing by hand. The first asks for the lab domain (2.2):
 
@@ -613,7 +619,7 @@ if gke_load; then
 fi
 ```
 
-For each one that is missing, run its block. Run the secret block only if the secret is missing (for an existing one `create` fails with a message, which is harmless). Run the grant block only if the check printed nothing: with another title or condition it adds a second grant.
+For each one that is missing, run its block. Run the secret block only if the secret is missing (for an existing one `create` fails with a message, which is harmless). Run the grant block only if no expression printed by the check holds `cloudflared-`: with another title or condition it adds a second grant.
 
 The secret:
 
@@ -770,15 +776,24 @@ If the second block prints `Nothing was stored`, stop: start again with the righ
 ```bash
 source ~/cloudflare-setup.env
 if gke_load; then
-  OLD="$(kubectl -n cloudflared get externalsecret tunnel-token -o jsonpath='{.status.refreshTime}')"
-  kubectl -n cloudflared annotate externalsecret tunnel-token force-sync="$(date +%s)" --overwrite
-  for i in $(seq 1 30); do NEW="$(kubectl -n cloudflared get externalsecret tunnel-token -o jsonpath='{.status.refreshTime}')"; [ "${NEW}" != "${OLD}" ] && break; sleep 2; done
-  printf 'before %s, after %s\n' "${OLD}" "${NEW}"
-  if [ -n "${NEW}" ] && [ "${NEW}" != "${OLD}" ]; then
-    kubectl -n cloudflared rollout restart deployment/cloudflared
-    kubectl -n cloudflared rollout status deployment/cloudflared --timeout=120s
+  RT='{.status.refreshTime}'
+  if OLD="$(kubectl -n cloudflared get externalsecret tunnel-token -o jsonpath="${RT}")"; then
+    kubectl -n cloudflared annotate externalsecret tunnel-token force-sync="$(date +%s)" --overwrite
+    NEW=""
+    for i in $(seq 1 30); do
+      NEW="$(kubectl -n cloudflared get externalsecret tunnel-token -o jsonpath="${RT}")"
+      [ -n "${NEW}" ] && [ "${NEW}" != "${OLD}" ] && break
+      sleep 2
+    done
+    printf 'before %s, after %s\n' "${OLD}" "${NEW}"
+    if [ -n "${NEW}" ] && [ "${NEW}" != "${OLD}" ]; then
+      kubectl -n cloudflared rollout restart deployment/cloudflared
+      kubectl -n cloudflared rollout status deployment/cloudflared --timeout=120s
+    else
+      printf 'The sync did not happen. Nothing was restarted.\n'
+    fi
   else
-    printf 'The sync did not happen. Nothing was restarted.\n'
+    printf 'Could not read the ExternalSecret. Nothing was changed.\n'
   fi
 fi
 ```
@@ -1235,7 +1250,7 @@ EOF
 ( cd "${work}" && npx --yes wrangler@4.127.1 deploy )
 ```
 
-`CF_API_TOKEN` is still set from 7.2; if not, read it again as in section 3. Run the two blocks of this section in the same terminal: the second uses `work` from the first. The `compatibility_date` is set to yesterday, in UTC. Wrangler rejects a date in the future.
+`CF_API_TOKEN` is still set from 7.2; if not, read it again as in section 3. Run the three blocks of this section in the same terminal: the third uses `work` from the first. The `compatibility_date` is set to yesterday, in UTC. Wrangler rejects a date in the future.
 
 **Check:** wrangler prints a URL like `https://site-deploy-check.<subdomain>.workers.dev`. Then:
 
