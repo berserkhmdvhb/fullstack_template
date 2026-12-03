@@ -149,14 +149,41 @@ export TUNNEL_ID=""
 export PREVIEW_DOMAIN=""
 EOF
 chmod 600 ~/cloudflare-setup.env
+```
+
+`DOMAIN` is the production domain, `LAB_DOMAIN` the lab domain (2.2). **Only the lab domain?** Then set `DOMAIN=""` and leave `CF_ZONE_ID` empty. Skip every step that names the production domain: the second half of 5.3, the production checks of 6, `ci-site-deploy` and section 10, the production host of 9.1, 9.3 and 9.4, and section 11. The steps for the lab domain are the same.
+
+**Record every value with a command, never by editing the file.** A value pasted twice with `>>` leaves two lines for the same name. These two functions go into the file itself, so every `source ~/cloudflare-setup.env` loads them, also in a new terminal:
+
+```bash
+cat >> ~/cloudflare-setup.env <<'EOF'
+cf_record() {
+  grep -v "^export ${1}=" ~/cloudflare-setup.env > ~/cloudflare-setup.tmp
+  printf 'export %s="%s"\n' "${1}" "${2}" >> ~/cloudflare-setup.tmp
+  mv ~/cloudflare-setup.tmp ~/cloudflare-setup.env
+  chmod 600 ~/cloudflare-setup.env
+  export "${1}=${2}"
+}
+cf_record_id() {
+  printf 'Paste the address or the ID for %s: ' "${1}"
+  read -r RAW
+  ID="$(printf '%s' "${RAW}" | sed -e "s|.*${2:-/}||" -e 's|[/?#].*||')"
+  if printf '%s' "${ID}" | grep -Eq '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'; then
+    cf_record "${1}" "${ID}"
+    printf '%s recorded: %s\n' "${1}" "${ID}"
+  else
+    printf 'That is not an ID (36 characters, with dashes). %s is not recorded.\n' "${1}"
+  fi
+}
+EOF
 source ~/cloudflare-setup.env
 ```
 
-`DOMAIN` is the production domain, `LAB_DOMAIN` the lab domain (2.2). Fill in the rest as the sections say. To record a value later, append it with `printf`:
+- `cf_record NAME VALUE` replaces the line of `NAME`, or adds it. Run it again with a new value and you still have one line.
+- `cf_record_id NAME` asks for an address or an ID, takes the last part of the address, and records it only if it has the shape of a Cloudflare ID (a UUID). An address of a page, with `?` or `#` at the end, is fine. `cf_record_id NAME /marker/` takes the part after `/marker/` instead, for an address where the ID is not the last part.
+- Re-running the block that creates the file empties it. If the file exists already, run only the second block.
 
-```bash
-printf 'export ACCESS_APP_LAB_ID="%s"\n' "the-id-from-the-dashboard" >> ~/cloudflare-setup.env
-```
+A Cloudflare **account ID** and **zone ID** are 32 characters of `0-9a-f`: 5.3 records and checks them. A tunnel, policy, application or service-token ID is a UUID: the functions check it.
 
 To use a token in a shell without it landing in your history or on screen, read it like this:
 
@@ -168,7 +195,7 @@ printf '\n'
 
 Use it, then run `unset CF_API_TOKEN`.
 
-**Check:** run `source ~/cloudflare-setup.env && printf '%s\n' "${DOMAIN}"`. It prints your production domain.
+**Check:** run `source ~/cloudflare-setup.env && printf '%s\n' "${LAB_DOMAIN}" "${DOMAIN}"`. It prints your lab domain, then your production domain (an empty line if you use only the lab domain). Then run `printf '%s\n' "$(type cf_record | head -n 1)"`: it names the function, so a new terminal has it.
 
 ## 4. Secure the Cloudflare account
 
@@ -210,18 +237,40 @@ ICANN requires the registrant's email address to be verified after a registratio
 
 ### 5.3 Record the IDs
 
-Copy the **Zone ID** and **Account ID** of each zone from its **Overview** page, in the right-hand column, into `~/cloudflare-setup.env`: `CF_ZONE_ID` for the production domain, `CF_LAB_ZONE_ID` for the lab domain, `CF_ACCOUNT_ID` for the account.
+Open the zone in the dashboard and go to its **Overview** page. In the right-hand column (the API part) it shows two fields: **Zone ID** and **Account ID**. The wording and the place may differ in your dashboard. Both are 32 characters of `0-9a-f`. The dashboard's address starts with the account ID too, but copy it from the field.
 
-**Check:**
+- `CF_LAB_ZONE_ID` is the Zone ID on the **lab domain's** Overview page. The Account ID there is `CF_ACCOUNT_ID`.
+- `CF_ZONE_ID` is the Zone ID on the **production domain's** Overview page. Skip it if you use only the lab domain.
+
+Record each one by command, replacing the text in quotes. A second run replaces the line:
 
 ```bash
 source ~/cloudflare-setup.env
-dig +short NS "${DOMAIN}"
-dig +short NS "${LAB_DOMAIN}"
-curl -fsSL "https://rdap.org/domain/${DOMAIN}" | jq -r '.entities[]? | select(.roles | index("registrar")) | .vcardArray[1][] | select(.[0] == "fn") | .[3]'
+cf_record CF_ACCOUNT_ID "paste-the-account-id"
+cf_record CF_LAB_ZONE_ID "paste-the-lab-zone-id"
+cf_record CF_ZONE_ID "paste-the-production-zone-id"
 ```
 
-Each `dig` prints two names ending in `.ns.cloudflare.com`. The RDAP lookup prints `Cloudflare, Inc.` for a domain registered there (and the other registrar's name for an onboarded one); empty output means the registry's RDAP layout differs, and the dashboard's registration page is the fallback.
+**Check the shape** of each value. Each line prints `1` when the value is 32 characters of `0-9a-f`. A `0` means the value is empty or is still the text in quotes:
+
+```bash
+source ~/cloudflare-setup.env
+printf '%s' "${CF_ACCOUNT_ID}" | grep -Ec '^[0-9a-f]{32}$'
+printf '%s' "${CF_LAB_ZONE_ID}" | grep -Ec '^[0-9a-f]{32}$'
+printf '%s' "${CF_ZONE_ID}" | grep -Ec '^[0-9a-f]{32}$'
+```
+
+The last line prints `0` if you use only the lab domain: that is right.
+
+**Check the nameservers and the registrar** of the lab domain, and of the production domain if you have one (run the same three lines with `${DOMAIN}`):
+
+```bash
+source ~/cloudflare-setup.env
+dig +short NS "${LAB_DOMAIN}"
+curl -fsSL "https://rdap.org/domain/${LAB_DOMAIN}" | jq -r '.entities[]? | select(.roles | index("registrar")) | .vcardArray[1][] | select(.[0] == "fn") | .[3]'
+```
+
+The `dig` prints two names ending in `.ns.cloudflare.com`. The RDAP lookup prints `Cloudflare, Inc.` for a domain registered there (and the other registrar's name for an onboarded one); empty output means the registry's RDAP layout differs, and the dashboard's registration page is the fallback.
 
 ## 6. Zone baseline: TLS, DNSSEC, anti-spoofing, rate limit
 
@@ -233,7 +282,7 @@ Make all of these settings in **every** zone, the production domain's and the la
 
 | Setting | Where | Value | Why |
 |---|---|---|---|
-| Encryption mode | SSL/TLS → Overview → Configure → **Custom SSL/TLS** | **Full (strict)** | Cloudflare always validates the origin's certificate, so there's no silent downgrade on a Gateway origin. The mode does not govern the hop from Cloudflare to `cloudflared`: the tunnel encrypts that hop itself, whatever the mode ([Cloudflare's note on HTTPS origins](https://developers.cloudflare.com/tunnel/troubleshooting/https-origins/)). Keep Full (strict) anyway, so nothing downgrades if you later add another kind of origin. New zones start in **Automatic SSL/TLS**, where Cloudflare picks the mode. Custom pins it, so nothing changes it behind your back and the infrastructure code can state it. |
+| Encryption mode | SSL/TLS → Overview → Configure → **Custom SSL/TLS** | **Full (strict)** | Cloudflare always validates the origin's certificate, so there's no silent downgrade on a Gateway origin. The mode does not govern the hop from Cloudflare to `cloudflared`: the tunnel encrypts that hop itself, whatever the mode ([Cloudflare's note on HTTPS origins](https://developers.cloudflare.com/tunnel/troubleshooting/https-origins/)). Keep Full (strict) anyway, so nothing downgrades if you later add another kind of origin. The dashboard preselects **Automatic SSL/TLS (recommended)**, where Cloudflare picks the mode. In a real run it ran as Full, not Full (strict). Choose **Custom SSL/TLS** over it, then **Full (strict)**: Custom pins the mode, so nothing changes it behind your back and the infrastructure code can state it. The wording may differ. |
 | Always Use HTTPS | SSL/TLS → Edge Certificates | **On** | Plain HTTP is redirected. |
 | Minimum TLS version | SSL/TLS → Edge Certificates | **TLS 1.2** | Drops the broken protocol versions. |
 | TLS 1.3 | SSL/TLS → Edge Certificates | **On** | Faster and safer. |
@@ -248,21 +297,60 @@ DNSSEC protects visitors from forged DNS answers. Under **DNS → Settings → D
 
 ### 6.3 Records that stop spoofing and mis-issuance
 
-Under **DNS → Records**, add these in each zone. This is for domains that send no mail. If you set up email forwarding later, see the note below the table.
+Under **DNS → Records → Add record**, add these five records in each zone. This is for domains that send no mail. If you set up email forwarding later, see the note below the tables. The field names below are the ones known to us; yours may differ a little. A field that is not listed stays at its default.
 
-| Type | Name | Content | Why |
-|---|---|---|---|
-| CAA | `@` | `0 issue "pki.goog"` | Lets Google issue certificates, which you'd need if you ever use the Gateway option. Cloudflare adds CAA entries for its own certificate authorities automatically. |
-| CAA | `@` | `0 iodef "mailto:<you>"` | Where certificate authorities report refused requests. |
-| MX | `@` | priority `0`, mail server `.` | A "null MX": the domain accepts no mail, so senders stop retrying. |
-| TXT | `@` | `v=spf1 -all` | "This domain sends no email", so nobody can send mail as it. |
-| TXT | `_dmarc` | `v=DMARC1; p=reject; sp=reject; adkim=s; aspf=s` | Receivers reject any mail that claims to come from it. |
+Record 1, CAA, lets Google issue certificates, which you'd need if you ever use the Gateway option. Cloudflare adds CAA entries for its own certificate authorities automatically.
+
+| Field | Value |
+|---|---|
+| Type | `CAA` |
+| Name | `@` |
+| Flags | `0` |
+| Tag | `Only allow specific hostnames` (the tag `issue`) |
+| CA domain name | `pki.goog` |
+
+Record 2, CAA, is where certificate authorities report refused requests. Use your own address.
+
+| Field | Value |
+|---|---|
+| Type | `CAA` |
+| Name | `@` |
+| Flags | `0` |
+| Tag | `Send violation reports to URL (http:, https:, or mailto:)` (the tag `iodef`) |
+| CA domain name | `mailto:YOUR_ADDRESS` |
+
+Record 3, a "null MX": the domain accepts no mail, so senders stop retrying.
+
+| Field | Value |
+|---|---|
+| Type | `MX` |
+| Name | `@` |
+| Mail server | `.` |
+| Priority | `0` |
+
+Record 4, "this domain sends no email", so nobody can send mail as it.
+
+| Field | Value |
+|---|---|
+| Type | `TXT` |
+| Name | `@` |
+| Content | `v=spf1 -all` |
+
+Record 5, receivers reject any mail that claims to come from the domain.
+
+| Field | Value |
+|---|---|
+| Type | `TXT` |
+| Name | `_dmarc` |
+| Content | `v=DMARC1; p=reject; sp=reject; adkim=s; aspf=s` |
 
 If you turn on **Email Routing**, for example to forward `hello@<domain>` to your inbox, Cloudflare adds MX records and offers its own SPF record. Remove the null MX, accept its SPF value, `v=spf1 include:_spf.mx.cloudflare.net ~all`, in place of `-all`, and keep the DMARC record.
 
 ### 6.4 Security defaults
 
-- **Security → WAF → Managed rules:** make sure the **Cloudflare Free Managed Ruleset** is on.
+Both settings are under **Security → Settings**, which you can narrow with its filters. The old path **Security → WAF → Managed rules** is gone, and the wording may differ.
+
+- **Managed rules:** make sure the **Cloudflare Free Managed Ruleset** is on.
 - **Bot Fight Mode:** leave it **off** for now. It challenges automated clients, and on the free plan you can't exempt your own health checks or API clients from it.
 
 ### 6.5 A rate limit on the production API
@@ -291,7 +379,7 @@ dig +short DS "${DOMAIN}" @1.1.1.1
 dig +dnssec "${DOMAIN}" SOA @1.1.1.1 | grep '^;; flags:'
 ```
 
-The first prints your CAA lines plus Cloudflare's own, the second `0 .`, the third `"v=spf1 -all"` (or Cloudflare's SPF if you use Email Routing), the fourth `"v=DMARC1; p=reject; ..."`. The fifth prints a DS record: it can take a few hours, and up to a day, to appear. The last prints a flags line that includes `ad` once DNSSEC is active. Repeat with `${LAB_DOMAIN}`.
+The first prints your CAA lines plus Cloudflare's own, the second `0 .`, the third `"v=spf1 -all"` (or Cloudflare's SPF if you use Email Routing), the fourth `"v=DMARC1; p=reject; ..."`. The fifth prints a DS record: it can take a few hours, and up to a day, to appear. The last prints a flags line that includes `ad` once DNSSEC is active. Run the same lines with `${LAB_DOMAIN}`. If you use only the lab domain, run only that.
 
 The TLS settings are checked against a real hostname in section 8.5, and the rate-limit rule is exercised once production serves traffic.
 
@@ -344,25 +432,49 @@ The connector's manifests are files in [`deploy/cloudflared/`](../deploy/cloudfl
 
 ### 8.1 The Zero Trust organisation, the login method and the `owner` policy
 
-1. Open **Zero Trust**. The first time, pick a **team name** and the **Free** plan. It may ask for a payment method even on the free plan; you won't be charged. Put the team name in `~/cloudflare-setup.env` as `TEAM_NAME`. Your team domain is `<team>.cloudflareaccess.com`.
-2. **Login method.** A new Zero Trust organisation starts with the **Cloudflare identity provider**, so you sign in with your Cloudflare account. One-time PIN is no longer added for you. To use One-time PIN or GitHub instead, add it under **Zero Trust → Integrations → Identity providers**.
-3. **The `owner` policy,** reusable by every Access application. Go to **Zero Trust → Access controls → Policies → Add a policy**: name `owner`, action **Allow**, include rule **Emails → your address**. Record its ID (in the policy's URL), replacing the text in quotes:
+1. Open **Zero Trust**. The first time, it asks you to pick the **Free** plan. It may ask for a payment method even on the free plan; you won't be charged. Zero Trust gives the organisation a **random team name**.
+2. **Set the team domain.** Open **Zero Trust → Overview**. Use the **Overview** tab, not **Discover**. It shows two fields, **Team name** and **Team domain**, each with its own pencil. They are two different things: renaming the Team name does not change the Team domain. Click the pencil of the **Team domain** and choose a short name of your own, such as `YOUR_TEAM`. The domain is then `YOUR_TEAM.cloudflareaccess.com`. The labels may differ in your dashboard.
+3. Record the team domain's name. In this guide `TEAM_NAME` always means the team **domain**, the part before `.cloudflareaccess.com`, not the Team name field:
 
 ```bash
-printf 'export OWNER_POLICY_ID="%s"\n' "paste-the-policy-id" >> ~/cloudflare-setup.env
+source ~/cloudflare-setup.env
+cf_record TEAM_NAME "YOUR_TEAM"
+printf '%s.cloudflareaccess.com\n' "${TEAM_NAME}"
 ```
 
-**Check:** the policy `owner` is listed under **Access controls → Policies**, and the last line of `~/cloudflare-setup.env` holds its ID.
+4. **Login method.** A new Zero Trust organisation starts with the **Cloudflare identity provider**, so you sign in with your Cloudflare account. One-time PIN is no longer added for you. To use One-time PIN or GitHub instead, add it under **Zero Trust → Integrations → Identity providers**.
+5. **The `owner` policy,** reusable by every Access application. Go to **Zero Trust → Access controls → Policies → Add a policy**: name `owner`, action **Allow**, include rule **Emails → your address**. Save it, open it again, and copy the address of its page from the browser. The policy's ID is the last part of that address (the first part of the address is your account ID, not the policy's). Record it by command; it asks for the address and takes the ID out of it:
+
+```bash
+source ~/cloudflare-setup.env
+cf_record_id OWNER_POLICY_ID
+```
+
+It prints `OWNER_POLICY_ID recorded:` and the ID. If it says the text is not an ID, the page's address has another shape in your dashboard: copy the ID from the page itself.
+
+**Check:** the policy `owner` is listed under **Access controls → Policies**, and `grep -c '^export OWNER_POLICY_ID="[0-9a-f-]\{36\}"$' ~/cloudflare-setup.env` prints `1`. Also `printf '%s\n' "${TEAM_NAME}"` prints your team domain's name and not an empty line or a Team name you did not choose.
 
 ### 8.2 Create the tunnel
 
 1. Go to **Networking → Tunnels → Create a tunnel → Cloudflared**.
 2. Name it **after the cluster** (the `CLUSTER` of the file `GKE_SETUP_ENV` names). One tunnel per cluster serves every environment and every zone of the account that runs on it. A production cluster in another project gets its own tunnel, named after that cluster.
-3. On the install screen, copy the **token**: the long string after `--token` in any of the install commands. Don't run those commands, and don't paste the token anywhere but the prompt of 8.3. The cluster runs the connector instead.
-4. Put the **tunnel ID** (on the tunnel's page) into `~/cloudflare-setup.env` as `TUNNEL_ID`.
-5. Don't add routes yet. Section 8.4 and section 9 add them, each after its Access application.
+3. The next page shows the tunnel's **ID**, install commands for several systems with the token masked, and a **Continue** button that stays grey until a connector connects. **Do not run those commands.** Running `cloudflared tunnel run --token ...` on a laptop registers the laptop as a connector of the tunnel and leaves the token in the shell history. The cluster runs the connector instead, in 8.3, and you get the token there. Continue stays grey: that is fine.
+4. Leave the page through the menu (**Networking → Tunnels**), not with Continue. The tunnel stays.
+5. Record the **tunnel ID** by command. Copy it from the page (or from the tunnel's Overview page), then:
 
-**Check:** the tunnel is listed, with status **Inactive** until a connector runs.
+```bash
+source ~/cloudflare-setup.env
+cf_record_id TUNNEL_ID
+```
+
+6. Don't add routes yet. Section 8.4 and section 9 add them, each after its Access application.
+
+**If you ran an install command by mistake:**
+1. Stop it: press `Ctrl+C` in that terminal. If you ran `cloudflared service install ...`, run `sudo cloudflared service uninstall`.
+2. Rotate the token: open the tunnel's Overview page and use **Refresh token** or **Rotate token** (the wording may differ). The old token no longer works, and the laptop is not a connector any more.
+3. Remove the line from the shell's history file (`~/.bash_history`, or `~/.zsh_history`), because the old token is in it. After the rotation it is useless, but a token in a history file is a habit to avoid.
+
+**Check:** the tunnel is listed, with status **Inactive** until a connector runs, and `printf '%s' "${TUNNEL_ID}" | grep -Ec '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'` prints `1`. A tunnel with status **Healthy** before 8.3 means a connector is running somewhere: find it and stop it.
 
 ### 8.3 Run the connector in the cluster
 
@@ -370,7 +482,17 @@ The connector runs as 2 replicas spread over the nodes, so one node going down d
 
 The token never becomes a hand-made Kubernetes Secret. It lives in **Secret Manager** as `cloudflared-tunnel-token`, and the External Secrets Operator (installed by the GKE guide) syncs it into the Secret `tunnel-token` through the namespace's own `secret-manager` SecretStore.
 
-**The Secret Manager secret and its grant** come from your platform's infrastructure-as-code if you have it: a secret named `cloudflared-tunnel-token`, and a conditional Secret Accessor grant limited to names with the prefix `cloudflared-` for the principal of the `cloudflared` namespace's `external-secrets` service account. Without infrastructure-as-code, this is the gcloud equivalent, the same pattern as [GKE 14.2](./gke-cluster-setup.md):
+**The Secret Manager secret and its grant** come from your platform's infrastructure-as-code if you have it: a secret named `cloudflared-tunnel-token`, and a conditional Secret Accessor grant limited to names with the prefix `cloudflared-` for the principal of the `cloudflared` namespace's `external-secrets` service account. Without infrastructure-as-code, this is the gcloud equivalent, the same pattern as [GKE 14.2](./gke-cluster-setup.md).
+
+**First check whether they exist already.** The first command prints the secret's name, or an error that it is not found. The second prints `roles/secretmanager.secretAccessor` if the grant is there, and nothing if it is not:
+
+```bash
+source "${GKE_SETUP_ENV}"
+gcloud secrets describe cloudflared-tunnel-token --format='value(name)'
+gcloud projects get-iam-policy "${PROJECT_ID}" --flatten=bindings --filter='bindings.condition.title=eso-cloudflared' --format='value(bindings.role)'
+```
+
+If both exist, skip the next block. If only one exists, run only its line of the block: the other line fails with `ALREADY_EXISTS` otherwise, which is harmless.
 
 ```bash
 source "${GKE_SETUP_ENV}"
@@ -382,17 +504,23 @@ gcloud projects add-iam-policy-binding "${PROJECT_ID}" --role=roles/secretmanage
 
 The first command prints nothing visible but a confirmation, and the last one prints nothing.
 
-**Store the token** as a new version, from standard input, so it is never in a file, an argument or the history:
+**Store the token** as a new version, from standard input, so it is never in a file, an argument or the history. The token is on the tunnel's **Overview** page, under **Tunnel token**; the tunnel's type shows as `cloudflared`. Order matters here: **start the prompt first, then copy the token.** Copying the next command in this guide would replace the clipboard. The block asks for the token after its first lines run, so paste the whole block, wait for the prompt, copy the token in the dashboard, paste it, and press Enter.
+
+The text you copy may be a whole command, such as `cloudflared tunnel run --token ...`, and not the token alone. The block takes the token out of it (it starts with `eyJ`) and checks that it holds the tunnel's ID. The line under the prompt must print `1`. If it prints `0`, the text was not this tunnel's token: do not store it, run `unset TUNNEL_TOKEN`, and start again.
 
 ```bash
-printf 'Paste the tunnel token, then press Enter (nothing is shown): '
+source ~/cloudflare-setup.env
+source "${GKE_SETUP_ENV}"
+printf 'Paste the %s, then press Enter (nothing is shown): ' "tunnel token"
 read -rs TUNNEL_TOKEN
 printf '\n'
+TUNNEL_TOKEN="$(printf '%s' "${TUNNEL_TOKEN}" | grep -Eo 'eyJ[A-Za-z0-9+/=_-]+' | head -n 1)"
+printf '%s' "${TUNNEL_TOKEN}" | base64 -d 2>/dev/null | grep -cF "${TUNNEL_ID}"
 printf '%s' "${TUNNEL_TOKEN}" | gcloud secrets versions add cloudflared-tunnel-token --data-file=-
 unset TUNNEL_TOKEN
 ```
 
-It prints `Created version [1] of the secret [cloudflared-tunnel-token].`
+It prints `1`, and then `Created version [1] of the secret [cloudflared-tunnel-token].`
 
 **Apply the namespace, the store and the ExternalSecret,** then wait for the Secret:
 
@@ -411,6 +539,7 @@ The wait prints `externalsecret.external-secrets.io/tunnel-token condition met`,
 **Run the connector:**
 
 ```bash
+source "${GKE_SETUP_ENV}"
 kubectl apply -f deploy/cloudflared/deployment.yaml -f deploy/cloudflared/pdb.yaml
 kubectl -n cloudflared rollout status deployment/cloudflared --timeout=180s
 ```
@@ -418,6 +547,7 @@ kubectl -n cloudflared rollout status deployment/cloudflared --timeout=180s
 **Check:**
 
 ```bash
+source "${GKE_SETUP_ENV}"
 kubectl -n cloudflared get pods -o wide
 kubectl -n cloudflared logs deployment/cloudflared | grep -m 4 'Registered tunnel connection'
 kubectl get svc -A --field-selector spec.type=LoadBalancer
@@ -428,6 +558,7 @@ The first shows 2 Pods Running and Ready, ideally on different nodes. The second
 Now close the connector's network. Nothing may connect to it, and it may reach only DNS, the Cloudflare edge and the app namespaces:
 
 ```bash
+source "${GKE_SETUP_ENV}"
 kubectl apply -f deploy/cloudflared/networkpolicy.yaml
 ```
 
@@ -438,6 +569,7 @@ kubectl apply -f deploy/cloudflared/networkpolicy.yaml
 **Check:**
 
 ```bash
+source "${GKE_SETUP_ENV}"
 kubectl -n cloudflared rollout restart deployment/cloudflared
 kubectl -n cloudflared rollout status deployment/cloudflared --timeout=180s
 kubectl -n cloudflared logs deployment/cloudflared --since=3m | grep -c 'Registered tunnel connection'
@@ -448,12 +580,36 @@ printf 'exit=%s\n' "$?"
 
 The count is 1 or more: the connector still reaches Cloudflare. The probe times out and `exit=` is non-zero: nothing in the cluster can reach the connector.
 
-**Rotating the token.** The operator refreshes the Secret only every hour (`refreshInterval: 1h`), and the token reaches the Pod as an environment variable, so a running Pod never sees a new value. Restarting before the Secret has synced starts new Pods with the old token, and the rollout stalls on `Unauthorized`. So: add the new version, force a sync, wait for it, then restart.
+**If the rollout times out, or the count is `0`:** the policy blocks something the connector needs. Collect the evidence first, before you change anything:
 
 ```bash
-printf 'Paste the new tunnel token, then press Enter (nothing is shown): '
+source "${GKE_SETUP_ENV}"
+kubectl -n cloudflared get pods -o wide
+kubectl -n cloudflared get events --sort-by=.lastTimestamp
+kubectl -n cloudflared logs deployment/cloudflared --tail=40
+```
+
+Look for a DNS failure in the logs (the usual cause, see the first DNS row of [section 15](#15-troubleshooting)). Then recover: delete the policy, so the connector works again, and restart it.
+
+```bash
+source "${GKE_SETUP_ENV}"
+kubectl -n cloudflared delete networkpolicy cloudflared
+kubectl -n cloudflared rollout restart deployment/cloudflared
+kubectl -n cloudflared rollout status deployment/cloudflared --timeout=180s
+```
+
+Fix the cause, then apply the policy again and repeat the check. Until then the connector has no network policy: do not leave it that way.
+
+**Rotating the token.** The new token comes from the tunnel's **Overview** page: **Rotate token** (or **Refresh token**; the wording may differ). Start the prompt below first, then rotate and copy, as for the first store. The operator refreshes the Secret only every hour (`refreshInterval: 1h`), and the token reaches the Pod as an environment variable, so a running Pod never sees a new value. Restarting before the Secret has synced starts new Pods with the old token, and the rollout stalls on `Unauthorized`. The old token may stop working as soon as you rotate, so the connector can be down from the rotation until the restart below succeeds. So: add the new version, force a sync, wait for it, then restart.
+
+```bash
+source ~/cloudflare-setup.env
+source "${GKE_SETUP_ENV}"
+printf 'Paste the %s, then press Enter (nothing is shown): ' "new tunnel token"
 read -rs TUNNEL_TOKEN
 printf '\n'
+TUNNEL_TOKEN="$(printf '%s' "${TUNNEL_TOKEN}" | grep -Eo 'eyJ[A-Za-z0-9+/=_-]+' | head -n 1)"
+printf '%s' "${TUNNEL_TOKEN}" | base64 -d 2>/dev/null | grep -cF "${TUNNEL_ID}"
 printf '%s' "${TUNNEL_TOKEN}" | gcloud secrets versions add cloudflared-tunnel-token --data-file=-
 unset TUNNEL_TOKEN
 OLD="$(kubectl -n cloudflared get externalsecret tunnel-token -o jsonpath='{.status.refreshTime}')"
@@ -480,20 +636,26 @@ kubectl -n edge-test expose deployment hello --port=8080
 kubectl -n edge-test rollout status deployment/hello --timeout=180s
 ```
 
-**1. The Access application, before the route.** Go to **Zero Trust → Access controls → Applications → Create new application → Self-hosted and private → Add public hostname**:
+**1. The Access application, before the route.** Go to **Zero Trust → Access controls → Applications → Create new application → Self-hosted and private → Add public hostname**. The field names may differ a little in your dashboard:
 
 | Field | Value |
 |---|---|
-| Application name | `lab` |
+| Destination type | **Public DNS** |
 | Subdomain | `*` |
 | Domain | `<lab-domain>` |
-| Policy | `owner` (Allow), the reusable policy of 8.1 |
+| Policy (dropdown) | **Add current policies**, then `owner` (Allow), the reusable policy of 8.1. On a form that edits an existing application, the dropdown reads **Add existing policy** instead. |
+| Name, under **Details** | `lab` |
 
-Save it, and record its ID (in the application's URL), replacing the text in quotes:
+The **Name** field defaults to the subdomain, which is `*` here. Set it to `lab`, or the application is listed as `*`.
+
+Save it. Open the application again and copy the address of its page from the browser. It holds `/self-hosted/` followed by the **application's ID**. A table on that page lists the application's policies, with their own IDs: do not take the ID from the table, that one is a policy's. The command takes the ID out of the pasted address:
 
 ```bash
-printf 'export ACCESS_APP_LAB_ID="%s"\n' "paste-the-application-id" >> ~/cloudflare-setup.env
+source ~/cloudflare-setup.env
+cf_record_id ACCESS_APP_LAB_ID /self-hosted/
 ```
+
+It prints `ACCESS_APP_LAB_ID recorded:` and the ID. If it says the text is not an ID, the address in your dashboard has another shape: copy the ID by hand from the page, and record it with `cf_record`.
 
 Access applications are deny by default: this one protects every host one label under the lab domain, dev, qa, previews and anything else, and any host nobody has thought about, because no route or DNS record can make a hostname public that this wildcard covers. Don't create the wildcard on the production domain: it would cover `www` and the site too.
 
@@ -508,14 +670,20 @@ Access applications are deny by default: this one protects every host one label 
 
 The Service URL is a single field with the scheme: `http://<service>.<namespace>.svc.cluster.local:<port>`. Cloudflare creates the proxied DNS record for you.
 
+**A host that was looked up before its route existed is remembered as missing.** Resolvers keep a "no such name" answer for up to 30 minutes (the zone's SOA minimum). So if you opened or tested the host before you saved the route, your computer's answer can stay wrong for a while, though everything is right at Cloudflare. Ask the zone's own name server, and make `curl` use its answer. The check below does both.
+
 **Check:**
 
 ```bash
 source ~/cloudflare-setup.env
-curl -sS -o /dev/null -w '%{http_code} %{redirect_url}\n' "https://hello.${LAB_DOMAIN}"
+H="hello.${LAB_DOMAIN}"
+NS="$(dig +short NS "${LAB_DOMAIN}" | head -n 1)"
+IP="$(dig +short "${H}" "@${NS}" | head -n 1)"
+printf '%s\n' "${IP}"
+curl -sS -o /dev/null -w '%{http_code} %{redirect_url}\n' --resolve "${H}:443:${IP}" "https://${H}"
 ```
 
-It prints `302` and a URL under `https://<team>.cloudflareaccess.com/`: anonymous visitors are sent to the login. In a browser, open `https://hello.<lab-domain>`, log in with the method you set up, and you see the nginx page. That's the whole flow working. A request that is not logged in never reached the Pod.
+The `printf` prints an IP address of Cloudflare's edge: an empty line means the route or its DNS record is missing. The `curl` prints `302` and a URL under `https://<team>.cloudflareaccess.com/`: anonymous visitors are sent to the login. After the wait, a plain `curl "https://hello.${LAB_DOMAIN}"` gives the same. In a browser, open `https://hello.<lab-domain>`, log in with the method you set up, and you see the nginx page. That's the whole flow working. A request that is not logged in never reached the Pod.
 
 ### 8.5 Check the edge, end to end
 
@@ -544,6 +712,8 @@ Expected, in order:
 4. `302`: TLS 1.2 is accepted.
 5. `TLS 1.1 refused by Cloudflare (right)`. Modern OpenSSL won't offer TLS 1.1 at its default security level, so the command lowers it for this one test.
 6. An issuer such as Google Trust Services or Let's Encrypt, and a future end date.
+
+If the first line is empty although the route exists, your resolver may still hold the "missing" answer from before the route (up to 30 minutes, see 8.4). Ask the zone's own name server instead: set `NS` and `IP` as in the check of 8.4, run `dig +short "${H}" "@${NS}"`, and add `--resolve "${H}:443:${IP}"` to the `curl` lines. The `openssl` lines need the name to resolve: wait.
 
 **Check:** all six match. Then remove the test:
 1. delete the `hello` route in the tunnel (keep the `lab` Access application);
@@ -583,11 +753,15 @@ The two replicas and the disruption budget keep the tunnel up while it rolls. Co
 
 > **Do now.**
 
-Two failures are silent otherwise: the tunnel going down, and an Access service token expiring. Under **Manage Account → Notifications → Add**, create:
+Two failures are silent otherwise: the tunnel going down, and an Access service token expiring. Open **Manage Account → Notifications** and choose **Create a notification**. (The tunnel's page has **Configure alerts**, which leads to the same place.) The wording may differ. Create:
 - **Tunnel Health Alert**, for your tunnel, to your email;
 - **Expiring Access Service Token Alert**, to your email (9.2 creates the token it watches). Cloudflare may offer this one only with a paid Access plan; if it is missing from your list, keep a calendar reminder a week before the token expires instead.
 
 See [Cloudflare's tunnel notifications](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/monitor-tunnels/notifications/).
+
+**The alert works.** In a real run the only node was replaced: the tunnel was down for about two minutes, and the alert email arrived.
+
+**Two replicas on one node are one failure.** The connector's two Pods spread over nodes only as a preference. On a one-node cluster, or when both land on the same node, they go down together, and so does the tunnel, whenever that node is replaced or drained. The fix is a second node. On a Spot lab cluster you can accept it: the alert tells you, and the tunnel returns when the node does.
 
 ## 9. Access, hostnames and routes for the service
 
@@ -597,10 +771,11 @@ See [Cloudflare's tunnel notifications](https://developers.cloudflare.com/cloudf
 
 ### 9.1 Production stays behind Access until launch
 
-Dev and qa are covered by the lab wildcard (8.4). Production lives on the production domain, which has no wildcard, so give its host its own application **before** its route exists. **Zero Trust → Access controls → Applications → Create new application → Self-hosted and private → Add public hostname**: name `<service>-production`, subdomain `<SERVICE_NAME>`, domain `<prod-domain>`, policy `owner`. At launch, delete this application and only this one (9.6). Record its ID, replacing the text in quotes:
+Dev and qa are covered by the lab wildcard (8.4). Production lives on the production domain, which has no wildcard, so give its host its own application **before** its route exists. **Zero Trust → Access controls → Applications → Create new application → Self-hosted and private → Add public hostname**: destination **Public DNS**, subdomain `<SERVICE_NAME>`, domain `<prod-domain>`, policy `owner` (the dropdown reads **Add current policies** on a new application), and under **Details** the name `<service>-production` (the field defaults to the subdomain: set it). Fill the subdomain: an empty one is the apex. At launch, delete this application and only this one (9.6). Skip this step if you use only the lab domain. Open the saved application, copy the address of its page, and record the ID after `/self-hosted/` (as in 8.4: not an ID from the policies table):
 
 ```bash
-printf 'export ACCESS_APP_PROD_ID="%s"\n' "paste-the-application-id" >> ~/cloudflare-setup.env
+source ~/cloudflare-setup.env
+cf_record_id ACCESS_APP_PROD_ID /self-hosted/
 ```
 
 **Which tunnel carries production.** A tunnel belongs to one cluster. If production runs on its own cluster, in its own project, repeat 8.2, 8.3 and 8.7 there, with `GKE_SETUP_ENV` set to the production project's file ([GKE 2.4](./gke-cluster-setup.md#24-production-in-its-own-project)): that project's Secret Manager (its own `cloudflared-tunnel-token` secret and grant), and a tunnel named after that cluster, with its own connector. Production's routes (9.4) go into that tunnel, and the dev and qa routes into the non-production cluster's tunnel. The Zero Trust organisation, the `owner` policy and the Access applications are account-wide and are not repeated. With a single cluster, one tunnel carries every environment.
@@ -620,21 +795,23 @@ Answering with a protected hostname that has a route prints `302` and a `cloudfl
 
 > **Only if you turn previews on** with public hostnames ([CI/CD, Pull request previews](./ci-cd.md#pull-request-previews)), after [GKE 12.5](./gke-cluster-setup.md#125-optional-pull-request-previews).
 
-Previews live on the lab domain, which is `PREVIEW_DOMAIN` (put it in `~/cloudflare-setup.env` and in the `preview` environment of GitHub, [Platform Setup](./platform-setup.md#variables-and-secrets)). Each preview has one hostname, one label under it, which the free Universal SSL certificate covers (2.2).
+Previews live on the lab domain, which is `PREVIEW_DOMAIN` (record it with `cf_record PREVIEW_DOMAIN "${LAB_DOMAIN}"` and put it in the `preview` environment of GitHub, [Platform Setup](./platform-setup.md#variables-and-secrets)). Each preview has one hostname, one label under it, which the free Universal SSL certificate covers (2.2).
 
-1. **The service token.** Go to **Zero Trust → Access controls → Service credentials → Service Tokens → Create Service Token**, named `preview-smoke`, with a duration of one year and a renewal reminder (section 7's rule 2; the expiring-token notification of 8.7 also warns you, where your plan has it). Copy the **Client ID** and **Client Secret**; the secret is shown once. In GitHub, add them as the secrets `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` of the `preview` environment. Record the token's ID (shown in the token's row or URL), replacing the text in quotes:
-
-   ```bash
-   printf 'export PREVIEW_SMOKE_TOKEN_ID="%s"\n' "paste-the-token-id" >> ~/cloudflare-setup.env
-   ```
-
-2. **The Access application,** before the route, so no preview is ever public. **Create new application → Self-hosted and private → Add public hostname**, named `previews`, with subdomain `<SERVICE_NAME>-pr-*` and domain `<lab-domain>` (one wildcard inside the label: `*` stands for the pull request number). Add two policies: `owner` (**Allow**, as in 8.1) and `preview-smoke` (action **Service Auth**, include **Service Token → `preview-smoke`**). Service Auth matters: with **Allow**, Access sends the smoke test to a login page. This application is more specific than the lab wildcard, so Cloudflare applies it to the previews only, and the token cannot open dev or qa. Record its ID as `ACCESS_APP_PREVIEWS_ID`:
+1. **The service token.** Go to **Zero Trust → Access controls → Service credentials → Service Tokens → Create Service Token**, named `preview-smoke`, with a duration of one year and a renewal reminder (section 7's rule 2; the expiring-token notification of 8.7 also warns you, where your plan has it). Copy the **Client ID** and **Client Secret**; the secret is shown once. In GitHub, add them as the secrets `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` of the `preview` environment. Record the token's ID (shown in the token's row or address; the command takes the last part of an address):
 
    ```bash
-   printf 'export ACCESS_APP_PREVIEWS_ID="%s"\n' "paste-the-application-id" >> ~/cloudflare-setup.env
+   source ~/cloudflare-setup.env
+   cf_record_id PREVIEW_SMOKE_TOKEN_ID
    ```
 
-3. **The route.** In the tunnel's **Routes**, add subdomain `*`, domain `<lab-domain>`, path empty, Service URL `http://<PREVIEW_GW_IP>:80` (GKE 12.5). A wildcard route is the catch-all of its host pattern, so keep it **last** in the list: routes match in order, and a host added later (9.4) is appended after it and would be swallowed. If the dashboard doesn't create the DNS record, add a proxied `CNAME` `*` → `<TUNNEL_ID>.cfargotunnel.com`.
+2. **The Access application,** before the route, so no preview is ever public. **Create new application → Self-hosted and private → Add public hostname**, with destination **Public DNS**, subdomain `<SERVICE_NAME>-pr-*` and domain `<lab-domain>`, and under **Details** the name `previews` (set it: the field defaults to the subdomain) (one wildcard inside the label: `*` stands for the pull request number). Add two policies: `owner` (**Allow**, as in 8.1) and `preview-smoke` (action **Service Auth**, include **Service Token → `preview-smoke`**). Service Auth matters: with **Allow**, Access sends the smoke test to a login page. This application is more specific than the lab wildcard, so Cloudflare applies it to the previews only, and the token cannot open dev or qa. Record its ID, the part of the application page's address after `/self-hosted/` (not an ID from the policies table), as `ACCESS_APP_PREVIEWS_ID`:
+
+   ```bash
+   source ~/cloudflare-setup.env
+   cf_record_id ACCESS_APP_PREVIEWS_ID /self-hosted/
+   ```
+
+3. **The route.** In the tunnel's **Routes**, add subdomain `*`, domain `<lab-domain>`, path empty, Service URL `http://<PREVIEW_GW_IP>:80` (GKE 12.5). A wildcard route is the catch-all of its host pattern, so keep it **last** in the list: routes match in order, and a host added later (9.4) is appended after it and would be swallowed. Leave the Subdomain as `*`, never empty. If the dashboard doesn't create the DNS record, add a proxied `CNAME` `*` → `<TUNNEL_ID>.cfargotunnel.com`.
 
 **Check,** once a preview is deployed. The first request is anonymous, the second sends the token, and the third sends the token to a dev host, which must be refused:
 
@@ -761,15 +938,19 @@ The Service URL of each is `http://<release>-backend.<namespace>.svc.cluster.loc
 
 **Add them,** after the host's Access application exists (8.4 for dev and qa, 9.1 for production). In the tunnel's **Routes** tab, **Add route → Published application**, once per line of NOTES, in NOTES' order and the catch-all last:
 
+The form has these fields (the names may differ a little):
+
 | Field | Value |
 |---|---|
-| Subdomain, Domain | the host of the line, for example `your-service-name-dev` and `<lab-domain>` |
+| Subdomain | the first label of the host, for example `your-service-name-dev`. **Never leave it empty:** an empty Subdomain publishes the zone's apex, the domain itself. |
+| Domain | `<lab-domain>`, or `<prod-domain>` |
+| Full hostname | filled in by the form from the two fields above: read it and check it is the host of the line |
 | Path | the second column of NOTES, as is; empty for `(empty)` |
 | Service URL | the third column, as is, `http://...` |
 
-Cloudflare creates the host's proxied DNS record with the first route. The path is not stripped: the Service receives the full request path. If the list shows the routes in another order than NOTES, delete the out-of-order ones and add them again in order, so the catch-all is last.
+Cloudflare creates the host's proxied DNS record with the first route. The path is not stripped: the Service receives the full request path. The list prints a route's path after its host, for example `your-service-name-dev.<lab-domain>/^/api(/|$)`.
 
-**Order matters across hosts too.** The dashboard appends every new route at the end of the list. The previews' wildcard route of 9.2 (`*.<lab-domain>`) matches every host of the lab domain, so any host you add after it, with its routes, lands behind it and is swallowed: its traffic goes to the previews' Gateway. After adding each host, open the **Routes** list and check that the wildcard is still last. If it is not, delete the wildcard route and add it again (the dashboard has no reordering you can rely on), then re-check. The same holds for the catch-all of each host against that host's own routes.
+**Order matters across hosts too.** The dashboard appends every new route at the end of the list. The previews' wildcard route of 9.2 (`*.<lab-domain>`) matches every host of the lab domain, so any host you add after it, with its routes, lands behind it and is swallowed: its traffic goes to the previews' Gateway. After adding each host, open the **Routes** list and check that the wildcard is still last. The list has drag handles: if the wildcard is not last, drag it to the end, then re-check. The same holds for the catch-all of each host against that host's own routes. The anchored paths of the table above make the order of the `^/api(/|$)` routes against each other and against paths like `/apix` irrelevant, and that is all they do: a route with an empty path, or with a wildcard host, matches every request, so those two must stay behind the routes they would swallow. Do not trust the list's order alone: the browser checks below show it.
 
 **Check** (the host is behind Access, so use a browser logged in as yourself): `https://<host>/api/v1/healthz` shows the backend's liveness answer, `https://<host>/` shows the app, `https://<host>/api/docs` shows the API docs outside production (production keeps them off), and `https://<host>/docs` shows the web app's not-found page, not the backend's API docs. `https://<host>/apix` shows the frontend's not-found page, not the backend's: the anchoring works. From a shell, an anonymous request still ends at the login:
 
@@ -798,7 +979,17 @@ The web app keeps calling `/api` on its own origin either way. The `api` host is
 
 > **Do now.** After the pipeline's first deploy.
 
-With `EDGE_DOMAIN` set per environment (9.3) and the routes in place, push: the pipeline deploys dev, then qa, then production ([CI/CD](./ci-cd.md#deploy-chain)), verifies each rollout and smoke tests it through a port-forward. Each environment's deployment links `DEPLOY_URL`. A deploy that fails the placeholder guard names `EDGE_DOMAIN` when it is missing in that environment.
+With `EDGE_DOMAIN` set per environment (9.3) and the routes in place, a push deploys dev, then qa, then production ([CI/CD](./ci-cd.md#deploy-chain)); it verifies each rollout and smoke tests it through a port-forward. Each environment's deployment links `DEPLOY_URL`. A deploy that fails the placeholder guard names `EDGE_DOMAIN` when it is missing in that environment.
+
+**The order that worked in a real run on dev and qa.** Go one environment at a time:
+1. **Settings and secrets, per environment:** the cluster variables and secrets of [Platform Setup](./platform-setup.md#variables-and-secrets), and `EDGE_DOMAIN` and the app's settings of 9.3. The Access application and the routes (8.4, 9.4) exist.
+2. **`check` first.** Run the [`deploy-ops`](../.github/workflows/deploy-ops.yml) workflow with the operation `check` for each environment ([GKE 13.3](./gke-cluster-setup.md#133-the-first-check-deploy-ops-check)). It deploys nothing. Run one operation at a time and wait for it to end ([CI/CD](./ci-cd.md#one-operation-at-a-time)).
+3. **Dev alone.** Set `DEPLOY_ENABLED` to `true` and `DEPLOY_ENVS` to `dev` before the push, so the run stops after dev. A `v*` tag still reaches the production job: see [Releasing](./releasing.md#deploys-and-their-switches).
+4. **Read the public log** of that run for identifying values (a domain, a project, a cluster name), when the repository is public. If one shows, make that value an environment secret ([Platform Setup](./platform-setup.md#secret-or-variable)) and delete the log.
+5. **Browser checks behind Access:** the checks of 9.4, as yourself. Dev must work before qa starts.
+6. **Then qa:** unset `DEPLOY_ENVS` (or set `dev,qa`) and run the same steps 4 and 5 for qa. Production comes last, with a `v*` tag, behind its reviewer.
+
+**Capacity, one measurement.** In that run dev, qa and the system Pods together requested about 3.6 CPU and 12.4 GB of memory. Two nodes with about 3.9 CPU and 12.8 GB allocatable in total were almost full, and the autoscaler kept a third node. This is one cluster, not a rule: read your own numbers with `kubectl describe nodes`, in the **Allocated resources** part, before you add an environment.
 
 **At launch** (when production goes public):
 1. Delete the production host's Access application (9.1), and nothing else.
@@ -974,6 +1165,7 @@ These are list prices from 2026; check Cloudflare's pricing pages.
 | Cloudflare Access | free for up to 50 users |
 | Workers static assets | static asset requests free; script requests free up to 100,000 a day |
 | R2 | 10 GB-month of storage free, then about $0.015 per GB-month; egress free |
+| Cluster nodes for the environments | the largest item, and not Cloudflare's. In one real run, dev, qa and the system Pods together requested about 3.6 CPU and 12.4 GB of memory; two nodes of about 3.9 CPU and 12.8 GB allocatable in total were almost full, and the autoscaler kept a third. One measurement, not a rule: price your own nodes on the cloud provider's page (section 9.6) |
 
 ## 15. Troubleshooting
 
@@ -997,6 +1189,11 @@ These are list prices from 2026; check Cloudflare's pricing pages.
 | **Error 1016**, origin DNS error | the hostname was routed before the tunnel existed, or to a deleted tunnel | delete and re-add the route |
 | `dig` still answers after the route is deleted | a deleted route does not always delete its DNS record | delete the CNAME under **DNS → Records** |
 | Too many redirects | the origin redirects to HTTPS while the tunnel speaks HTTP | point the route at the Service's HTTP port, and leave redirects to Cloudflare |
+| The connector's rollout times out, or has no `Registered tunnel connection`, after the NetworkPolicy of 8.3; the logs hold a lookup that times out (the usual form is `lookup region1.v2.argotunnel.com ... i/o timeout`; the exact text may differ) | DNS cannot be reached: on a cluster with NodeLocal DNSCache the `node-local-dns` Pod answers lookups sent to the kube-dns address, and an old policy allowed only `kube-dns`. The shipped manifest allows both | pull the current `deploy/cloudflared/networkpolicy.yaml`, apply it, restart the connector. To get the tunnel back first, delete the policy as in 8.3, collect the evidence before |
+| A new host answers `NXDOMAIN` or fails on your computer, but the route exists | the host was looked up before its route existed, and the resolver remembers the missing name for up to 30 minutes (the zone's SOA minimum) | ask the zone's own name server and use `curl --resolve` (8.4); wait, or try another resolver |
+| `kubectl rollout status` of the connector times out, or the count of connections is `0` | the NetworkPolicy blocks something, or the new Pods cannot start | collect first: `kubectl -n cloudflared get pods -o wide`, `get events --sort-by=.lastTimestamp`, `logs deployment/cloudflared --tail=40`. Then recover: `kubectl -n cloudflared delete networkpolicy cloudflared`, restart, find the cause (the DNS row above), apply again (8.3) |
+| `gh api` on a deploy log prints nothing, or an error about escape sequences | the CLI refuses a log that holds terminal escape sequences unless you pass `--allow-escape-sequences`. An empty output is **not** a clean scan | run it again with `--allow-escape-sequences`, send the output through `cat -v` or a file, and then search it for identifying values (9.6, step 4) |
+| A rollback or another `deploy-ops` run shows **Cancelled** though nobody cancelled it | operations of one environment share a queue: GitHub keeps one running and one waiting run, and a newer run cancels the waiting one. Three started together ran the first and the third | start them one at a time and wait for each to end ([CI/CD](./ci-cd.md#one-operation-at-a-time)); start the cancelled one again |
 | A deploy fails the placeholder guard on `edge.hosts.root` | `EDGE_DOMAIN` is not set in that GitHub environment | set it (9.3) |
 | Wrangler `compatibility_date` error | the date is in the future in UTC | use yesterday's UTC date, as in section 10 |
 | Wrangler `403` / `Authentication error` | the token is missing a permission or the right zone | compare with 7.1; check the zone is selected under **Zone Resources** |
