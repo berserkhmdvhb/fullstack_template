@@ -1,39 +1,10 @@
 #!/usr/bin/env bash
 # -----------------------------------------------------------------------------
-# scan-iac.sh — Infrastructure-as-Code misconfiguration scan with Checkov.
-#
-# Checkov (bridgecrewio/checkov) is the IaC *policy* layer: it scans Terraform,
-# CloudFormation, raw Kubernetes manifests and Helm charts against a catalog of security
-# best-practice checks (the CIS benchmarks, and the NSA-CISA hardening guidance
-# that Kubescape enforces at the workload level — see
-# wiki/supply-chain-tooling-assessment.md for the Checkov<->Kubescape division).
-# It is pip-only (integrity via the pinned wheel + PyPI's hash, NOT a release
-# checksum), so it lives outside the checksum-verified .tools map — installed
-# inline here, the pip_audit / GuardDog pattern.
-#
-# This is the SINGLE SOURCE OF TRUTH for the IaC scan: the CI `checkov` leg of security.yml and
-# the local `devsec.sh iac` command both call it, so CI and a laptop never drift.
-#
-# Advisory: an IaC misconfiguration is reported (RED), not a hard gate (exit 0), and the
-# reports are still written. A tool error is not advisory: when Checkov ran but left no
-# readable result (or crashed) the status is ERROR and the exit code 1, as in scan-dast.sh,
-# so the CI job fails instead of reading "nothing found". SKIPPED is only for "nothing to
-# scan" and "tool not available".
-#
-# Helm charts: the wrapper renders each chart with `helm template` (default values, the
-# repository's pinned Helm, else the one on PATH) into a private directory and gives
-# Checkov the result as plain manifests; Checkov's own helm framework is not used (it needs
-# a Helm 3 and drops a chart silently). Dependencies must be in the chart's charts/ folder:
-# nothing is downloaded. A chart that does not render is ERROR; no Helm at all is SKIPPED.
-# Kubescape (the `kubescape` leg) also parses the chart, so a chart finding can appear in
-# both scanners.
-#
-# SARIF (uploaded only for RED and GREEN, otherwise `runs` is empty: code scanning closes
-# the alerts a run no longer lists): one run with the results of both scans, only those
-# whose file is a repository file (tracked, when the root is a git work tree; the rest are
-# dropped and counted in the log and the report), without the suppressed ones. A chart
-# result names the template file; there is one per rule and file, on line 1 (the rendered
-# lines do not exist there), with the resources in the message.
+# scan-iac.sh — Infrastructure-as-Code misconfiguration scan with Checkov, the single source
+# of the CI `checkov` leg (security.yml) and `devsec.sh iac`. Checkov is pip-only (the pinned
+# wheel), installed inline here. What it scans, the states and the uploaded SARIF are
+# described in wiki/ci-cd.md (Advisory vs blocking); the rule here is: anything unexpected is
+# a tool error (status ERROR, exit 1), a misconfiguration is advisory (RED, exit 0).
 #
 # Usage: scan-iac.sh [SEC_OUTPUT_DIR] [PROJECT_ROOT]
 #   SEC_OUTPUT_DIR  security output dir  (default: config.yaml output.base)
@@ -94,21 +65,19 @@ RUSTC_BIN="${RUSTC_BIN:-rustc}"                          # overridable: the test
 # in Checkov 3.x — passing it aborts with "Invalid frameworks specified: k8s"). The rendered
 # charts are a second scan, `kubernetes` only.
 CK_FRAMEWORKS=(terraform cloudformation kubernetes)
-# Never scan vendored third-party deps or VCS metadata: not the repo's IaC and only
-# adds noise. Mirrors the node_modules/.git exclusion in the has_iac detection above.
-# The patterns are regular expressions Checkov searches in the path of every entry it walks
-# (`./deploy`, or an absolute path with an absolute -d), so a bare `.git` would also skip
-# everything under a checkout such as /work/my-github-repo; anchor them to a whole name.
+# Never scan vendored third-party deps or VCS metadata. Checkov searches each pattern (a
+# Python regex) in the path of every entry it walks (`./deploy`), so they are anchored to a
+# whole name: a bare `.git` would also skip a checkout such as /work/my-github-repo.
 SKIP_RES=('/node_modules$' '/\.git$')
 
-# Exclusions: the one list to change. Each entry is "<path regex or check id>|<reason>"; add a
-# line to skip more, delete one to get it back (the tests read the lists, they do not pin
-# them). A path is a Python regex searched, as Checkov does, in `./deploy/...`: anchor it on
-# both sides. It leaves out a directory or file, a chart, and the rendered files of a chart
-# template by the template's path. A check is left out of both scans (the SARIF carries no
-# suppression for it). CKV_K8S_43 (image by digest) is NOT here: Checkov 3.2.341 ignores a
-# path-scoped skip (`CKV_K8S_43:<regex>`) in its kubernetes runner, and a global skip would
-# also hide a tag-only image anywhere else in a repository.
+# Exclusions: the one list to change. Each entry is "<path regex or check id>|<reason>" (a path
+# entry is split at its last `|`, so the regex may hold one; the reason may not); add a line
+# to skip more, delete one to get it back (the tests read the lists). A path is a Python regex,
+# anchored with ^ and $, searched as Checkov does in `./deploy/...`; it leaves out a file or
+# directory, a chart, and the rendered files of a template by the template's path. A check is
+# left out of both scans. CKV_K8S_43 (image by digest) is NOT here: Checkov 3.2.341 ignores a
+# path-scoped skip (`CKV_K8S_43:<regex>`), and a global skip would also hide a tag-only image
+# anywhere else in a repository.
 CK_SKIP_PATHS=(
   '^\./deploy/policies/tests$|Kyverno policy test resources: minimal by design, never deployed'
 )
@@ -116,16 +85,23 @@ CK_SKIP_CHECKS=(
   "CKV_K8S_11|ADR-0012: containers have a CPU request and no CPU limit (as the Kubescape C-0270 exception)"
   "CKV_K8S_21|manifests take their namespace from the release (helm --namespace) or kubectl -n, not from the file"
 )
-for _e in "${CK_SKIP_PATHS[@]}"; do SKIP_RES+=("${_e%%|*}"); done
-ck_skip_paths=(); ck_skip_checks=(); _ids=""
-for _e in "${SKIP_RES[@]}"; do ck_skip_paths+=(--skip-path "$_e"); done
-for _e in "${CK_SKIP_CHECKS[@]}"; do _ids+="${_ids:+,}${_e%%|*}"; done
-[[ -z "$_ids" ]] || ck_skip_checks=(--skip-check "$_ids")
-
 lib_banner "scan-iac" "IaC misconfiguration scan (Checkov)"
 
 need_cmd jq
 need_cmd python3
+
+for _e in "${CK_SKIP_PATHS[@]}"; do
+  _re="${_e%|*}"
+  if [[ "$_re" != ^*\$ ]] || ! python3 -I -c 'import re, sys; re.compile(sys.argv[1])' "$_re" 2>/dev/null; then
+    die "CK_SKIP_PATHS: not a Python regex anchored with ^ and \$: ${_re}"
+  fi
+  SKIP_RES+=("$_re")
+done
+_ids=""
+for _e in "${CK_SKIP_CHECKS[@]}"; do _ids+="${_ids:+,}${_e%%|*}"; done
+ck_skip_checks=(); [[ -z "$_ids" ]] || ck_skip_checks=(--skip-check "$_ids")
+ck_skip_paths=()
+for _e in "${SKIP_RES[@]}"; do ck_skip_paths+=(--skip-path "$_e"); done
 
 # ---------- Tool: pin + install if missing (the pip_audit / GuardDog pattern) --
 # The pin is the single source of truth in config.yaml (.tools_pip.checkov).
@@ -145,10 +121,10 @@ if ! command -v "$CHECKOV_BIN" >/dev/null 2>&1; then
   # this Python it builds from source, which needs a Rust toolchain — the slow, doomed
   # compile seen on very new CPython (e.g. 3.14). Without a toolchain present, take only
   # prebuilt wheels (--only-binary=:all:): on a no-Rust host that is the SAME verdict as a
-  # plain install (both succeed iff every dependency has a wheel) — the CI runner's Python
-  # 3.12 has the wheel and installs cleanly — just fast instead of sitting through a build
-  # that cannot succeed. With a toolchain present, allow the source build so a laptop that
-  # installs Rust can still install from source.
+  # plain install (both succeed iff every dependency has a wheel), just fast instead of
+  # sitting through a build that cannot succeed. With a toolchain present, allow the source
+  # build: the CI leg's Python 3.13 has no wheel of the rustworkx 0.13 that Checkov 3.2.341
+  # pins (3.12 has one), so the runner builds it with its Rust toolchain.
   if command -v "$CARGO_BIN" >/dev/null 2>&1 || command -v "$RUSTC_BIN" >/dev/null 2>&1; then
     run pip install --no-cache-dir --disable-pip-version-check "checkov==${ck_version}" \
       || warn "checkov install failed — the scan degrades to SKIPPED if the tool is still absent"
@@ -164,29 +140,124 @@ if [[ "$DRY_RUN" != "true" ]] && ! command -v "$CHECKOV_BIN" >/dev/null 2>&1; th
   exit 0
 fi
 
-# ---------- Enumerate inputs (IaC present?) ----------------------------------
-# Checkov is an IaC scanner; a repo with no IaC manifests has nothing for it to
-# read. Detect that up front (cheap: a find + a grep) and degrade to an honest
-# SKIPPED — the *current* template state — rather than running an empty scan or
-# falsely reporting GREEN. Excludes node_modules + .git so a recursive scan of the
-# repo tree does not pull in third-party noise. `Chart.yaml` counts as IaC so a
-# Helm-only repo reaches the scan.
-has_iac=0
-# Each test reads a captured value, never a pipe: a reader that stops early could kill a still-
-# writing find with SIGPIPE under pipefail. The first find stops at its first hit (-print -quit);
-# the fallback greps the files in batches (-exec ... {} +) and its whole output is captured.
-if [[ -n "$(find "$ROOT" -type f \( -name '*.tf' -o -name '*.tf.json' -o -name 'Chart.yaml' \) \
-       -not -path '*/node_modules/*' -not -path '*/.git/*' -print -quit 2>/dev/null)" ]]; then
-  has_iac=1
-elif [[ -n "$(find "$ROOT" -type f -not -path '*/node_modules/*' -not -path '*/.git/*' \
-       -exec grep -lE '^(kind:|AWSTemplateFormatVersion:|[[:space:]]+Resources:)' {} + 2>/dev/null)" ]]; then
-  has_iac=1
+# ---------- The repository's files and charts --------------------------------
+# One Python helper for the path work (Checkov's own matching rules, one start per step):
+#   prep      stdin: the repository's files (NUL). Writes known (the regular files: no
+#             symlink), chartlist (NUL "<dir>/" or "", and the skip regex of its and its
+#             subcharts' templates/ folders) and
+#             prints NUL "iac=0|1" and "k8s=<a raw Kubernetes manifest Checkov must read, or
+#             empty>". A chart is a Chart.yaml not below a hidden directory, not skipped,
+#             not in another chart's charts/ folder (its parent renders it).
+#   rendered  removes the rendered files whose template is skipped; prints NUL "kind=0|1"
+#             (a manifest with a `kind:` line is left) and the files Checkov will not read
+#             (not .yaml/.yml/.json, or in a hidden folder).
+#   exists    stdin: SARIF uris (NUL) that are not known; prints those that are no
+#             existing repository file (a scheme, an absolute path, `..`, missing).
+# Skipped: a path or a directory above it matches a pattern as Checkov matches --skip-path
+# (Python re.search, or a plain substring).
+# shellcheck disable=SC2016
+_py() {
+  python3 -I -c '
+import os, re, sys, urllib.parse
+mode, root, tmp, pats = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
+regs = []
+for p in pats:
+    try:
+        regs.append(re.compile(p.replace(".terraform", r"\.terraform")))
+    except re.error:
+        pass
+def skipped(path):
+    parts = path.split("/")
+    walk = ["./" + "/".join(parts[: n + 1]) for n in range(len(parts))]
+    return any(r.search(w) for r in regs for w in walk) or any(p in w for p in pats for w in walk)
+def hidden(path):
+    return any(s.startswith(".") for s in path.split("/"))
+def read(path):
+    try:
+        with open(os.path.join(root, path), "rb") as f:
+            return f.read()
+    except OSError:
+        return b""
+def out(*items):
+    sys.stdout.write("".join(i + "\0" for i in items))
+if mode == "prep":
+    files = [f for f in sys.stdin.read().split("\0") if f]
+    known = [f for f in files if os.path.isfile(os.path.join(root, f)) and not os.path.islink(os.path.join(root, f))]
+    open(os.path.join(tmp, "known"), "w").write("".join(f + "\0" for f in known))
+    dirs = [f[: -len("Chart.yaml")] for f in known if f.split("/")[-1] == "Chart.yaml"]
+    with open(os.path.join(tmp, "chartlist"), "w") as c:
+        for d in dirs:
+            if hidden(d) or skipped(d + "Chart.yaml") or any(d.startswith(o + "charts/") for o in dirs if o != d):
+                continue
+            c.write(d + "\0" + "^\\./" + re.escape(d) + "(charts/[^/]+/)*templates$\0")
+    iac, k8s = "0", ""
+    for f in known:
+        if skipped(f):
+            continue
+        body = None
+        if f.endswith((".tf", ".tf.json")) or f.split("/")[-1] == "Chart.yaml":
+            iac = "1"
+        elif iac == "0":
+            body = read(f)
+            if re.search(rb"(?m)^(kind:|AWSTemplateFormatVersion:|\s+Resources:)", body):
+                iac = "1"
+        if not k8s and f.endswith((".yaml", ".yml")) and not hidden(f) and not any(f.startswith(d) for d in dirs):
+            body = read(f) if body is None else body
+            if re.search(rb"(?m)^kind:", body) and re.search(rb"(?m)^apiVersion:", body):
+                k8s = f
+        if iac == "1" and k8s:
+            break
+    out("iac=" + iac, "k8s=" + k8s)
+elif mode == "rendered":
+    charts = open(os.path.join(tmp, "chartlist")).read().split("\0")[0::2]
+    kind, unread = "0", []
+    base = os.path.join(tmp, "render")
+    for n in sorted(os.listdir(base)):
+        for d, _, names in os.walk(os.path.join(base, n)):
+            for name in names:
+                rel = os.path.relpath(os.path.join(d, name), os.path.join(base, n))
+                if skipped(charts[int(n)] + rel.split("/", 1)[-1]):
+                    os.remove(os.path.join(d, name))
+                elif not rel.endswith((".yaml", ".yml", ".json")) or hidden(rel):
+                    unread.append(n + "/" + rel)
+                elif re.search(rb"(?m)^kind:", open(os.path.join(d, name), "rb").read()):
+                    kind = "1"
+    out("kind=" + kind, *unread)
+elif mode == "exists":
+    for u in sys.stdin.read().split("\0"):
+        p = urllib.parse.unquote(u)
+        if u and (re.match(r"[A-Za-z][A-Za-z0-9+.-]*:", u) or p.startswith("/") or ".." in p.split("/") or not os.path.isfile(os.path.join(root, p))):
+            out(u)
+' "$@" "${SKIP_RES[@]}"
+}
+tmp="$(mktemp -d)"
+lib_cleanup_register "$tmp"
+git_prefix=""
+if git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  git_prefix="$(git -C "$ROOT" rev-parse --show-prefix)"
+  git -C "$ROOT" ls-files -z > "$tmp/listed"
+else
+  find "$ROOT" -type f -not -path '*/node_modules/*' -not -path '*/.git/*' -print0 | LC_ALL=C sort -z \
+    | while IFS= read -r -d '' _f; do printf '%s\0' "${_f#"$ROOT"/}"; done > "$tmp/listed"
 fi
-if [[ "$has_iac" -eq 0 ]]; then
+_py prep "$ROOT" "$tmp" < "$tmp/listed" > "$tmp/prep"
+{ IFS= read -r -d '' has_iac; IFS= read -r -d '' raw_k8s; } < "$tmp/prep"
+raw_k8s="${raw_k8s#k8s=}"
+# Checkov is an IaC scanner: with no IaC file (Terraform, a Chart.yaml, a manifest) there is
+# nothing to scan, an honest SKIPPED rather than an empty scan or a false GREEN.
+if [[ "$has_iac" != iac=1 ]]; then
   [[ "$DRY_RUN" != "true" ]] || { warn "dry-run: no manifests under ${ROOT}, nothing written"; exit 0; }
   _skipped_scan "$OUT_DIR" "Checkov" "no IaC/Helm/K8s manifests found under ${ROOT}"
   exit 0
 fi
+# A library chart cannot be rendered (its users render it).
+charts=(); names=(); tpl_res=()
+while IFS= read -r -d '' _d && IFS= read -r -d '' _r; do
+  [[ "$(yq -r '.type // ""' "$ROOT/${_d}Chart.yaml" 2>/dev/null || true)" != library ]] || continue
+  charts+=("$_d"); tpl_res+=("$_r"); names+=("$(yq -r '.name // ""' "$ROOT/${_d}Chart.yaml" 2>/dev/null || true)")
+done < "$tmp/chartlist"
+: > "$tmp/chartlist"
+for _d in ${charts[@]+"${charts[@]}"}; do printf '%s\0\0' "$_d" >> "$tmp/chartlist"; done
 
 # ---------- Prepare ----------------------------------------------------------
 out_abs="$(cd "$OUT_DIR" && pwd)"
@@ -218,52 +289,19 @@ fi
 for _f in iac.sarif.json iac-charts.sarif.json checkov.json checkov-charts.json report.json; do
   rm -rf "${out_abs:?}/${_f:?}"
 done
-tmp="$(mktemp -d)"
-lib_cleanup_register "$tmp"
+# Checkov reads a .checkov.yaml from the scanned directory: it applies to the repository scan
+# only (the rendered charts are scanned elsewhere), and it can name checks that run code.
+ck_config=""
+for _f in .checkov.yaml .checkov.yml; do [ ! -e "$ROOT/$_f" ] || ck_config="$_f"; done
+[ -z "$ck_config" ] || warn "checkov: ${ck_config} at the root applies to the repository scan only, not to the rendered charts"
 
 # ---------- Render the charts ------------------------------------------------
-# The repository's files: the tracked ones in a git work tree, else a find. The charts are
-# those with a Chart.yaml that is not below a hidden directory, not skipped (node_modules,
-# the exclusion list), not `type: library` (it cannot be rendered) and not in another
-# chart's charts/ folder (its parent renders it).
-# _skipped PATH — is the repository path, or a directory above it, left out? Matched as
-# Checkov matches --skip-path: a Python regex or a plain substring.
-_skipped() {
-  python3 -I -c '
-import re, sys
-parts = sys.argv[1].split("/")
-paths = ["./" + "/".join(parts[: n + 1]) for n in range(len(parts))]
-for pattern in sys.argv[2:]:
-    try:
-        found = any(map(re.compile(pattern.replace(".terraform", r"\.terraform")).search, paths))
-    except re.error:
-        found = False
-    if found or any(pattern in p for p in paths):
-        sys.exit(0)
-sys.exit(1)' "$1" "${SKIP_RES[@]}"
-}
-git_prefix=""
-if git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  git_prefix="$(git -C "$ROOT" rev-parse --show-prefix)"
-  git -C "$ROOT" ls-files -z > "$tmp/files"
-else
-  find "$ROOT" -type f -not -path '*/node_modules/*' -not -path '*/.git/*' -print0 | LC_ALL=C sort -z \
-    | while IFS= read -r -d '' _f; do printf '%s\0' "${_f#"$ROOT"/}"; done > "$tmp/files"
-fi
-chart_files=(); charts=()
-while IFS= read -r -d '' _f; do
-  [[ "/$_f" != */Chart.yaml || ! -f "$ROOT/$_f" ]] || chart_files+=("$_f")
-done < "$tmp/files"
-for _f in ${chart_files[@]+"${chart_files[@]}"}; do
-  [[ "/$_f" != */.* ]] || continue
-  for _c in "${chart_files[@]}"; do [[ "$_f" != "${_c%Chart.yaml}charts/"* ]] || continue 2; done
-  ! _skipped "$_f" || continue
-  [[ "$(yq -r '.type // ""' "$ROOT/$_f" 2>/dev/null || true)" != library ]] || continue
-  charts+=("${_f%Chart.yaml}")                             # "" or "dir/"
-done
-# The pinned Helm comes from the wrapper's own repository, never from the scanned tree.
-# Helm's exit code decides, not what it prints. One numbered directory per chart.
-helm_state="none"; not_rendered=""; helm_bin=""
+# With the pinned Helm of the wrapper's own repository (never one from the scanned tree), else
+# the one on PATH; default values, no download. Helm's exit code decides, not what it
+# prints. One numbered directory per chart. The repository scan then leaves out the
+# templates/ folder of every chart that rendered and of its subcharts (raw templates are no
+# manifests; a subchart's findings are not reported).
+helm_state="none"; not_rendered=""; helm_bin=""; tpl_skips=(); unread=()
 if [ "${#charts[@]}" -gt 0 ]; then
   for _c in "${TOOLS_DIR:-$SEC_DIR/../../.tools}/bin/helm" "$(command -v helm || true)"; do
     if [[ -f "$_c" && -x "$_c" ]]; then helm_bin="$_c"; break; fi
@@ -273,18 +311,18 @@ fi
 if [ -n "$helm_bin" ]; then
   helm_state="scanned"
   for _i in "${!charts[@]}"; do
-    _c="${charts[$_i]}"; _out="$tmp/charts/$_i"
-    mkdir -p "$_out"
-    if "$helm_bin" template "$ROOT/${_c%/}" --output-dir "$_out" >/dev/null; then
-      # A skipped template is skipped by its repository path (see the mapping below).
-      while IFS= read -r -d '' _f; do
-        _f="${_f#./}"; ! _skipped "${_c}${_f#*/}" || rm -f "${_out:?}/${_f:?}"
-      done < <(cd "$_out" && find . -type f -print0)
+    _c="${charts[$_i]}"
+    mkdir -p "$tmp/render/$_i"
+    if "$helm_bin" template "$ROOT/${_c%/}" --output-dir "$tmp/render/$_i" >/dev/null; then
+      tpl_skips+=(--skip-path "${tpl_res[$_i]}")
     else
       helm_state="render-failed"
       _c="${_c%/}"; not_rendered+="${not_rendered:+, }${_c:-.}"
     fi
   done
+  _py rendered "$ROOT" "$tmp" > "$tmp/rendered"
+  { IFS= read -r -d '' rendered_kind; while IFS= read -r -d '' _f; do unread+=("$_f"); done; } < "$tmp/rendered"
+  [ "${#unread[@]}" -eq 0 ] || warn "checkov: ${#unread[@]} rendered file(s) not scanned (not .yaml/.yml/.json, or in a hidden folder): ${unread[*]}"
 fi
 
 # ---------- Scan the repository, then the rendered charts --------------------
@@ -295,7 +333,8 @@ fi
 # resource_count. Counts are summed. Anything else is "no result".
 resource_count=0; failed_count=0; parse_count=0; ck_rc=0; tool_error=0
 _scan() {
-  local json="${out_abs}/checkov$1.json" rc=0 counts r=0 f=0 p=0
+  local json="${out_abs}/checkov$1.json" rc=0 counts f=0 p=0
+  scan_r=0
   _show_run "$CHECKOV_BIN" "${ck_args[@]}"
   (cd "$2" && run "$CHECKOV_BIN" "${ck_args[@]}") || rc=$?
   [ "$rc" -le "$ck_rc" ] || ck_rc="$rc"
@@ -303,26 +342,35 @@ _scan() {
         | if ($e | length) > 0 and ($e | all(type == "object" and ((.resource_count | type) == "number"))) then
             [($e | map(.resource_count) | add), ($e | map(.failed // 0) | add), ($e | map(.parsing_errors // 0) | add)] | @tsv
           else error("unreadable") end' "$json" 2>/dev/null)" && [[ "$counts" =~ ^[0-9]+$'\t'[0-9]+$'\t'[0-9]+$ ]]; then
-    read -r r f p <<< "$counts"
+    read -r scan_r f p <<< "$counts"
     # One line per framework instead of the whole JSON on stdout.
     jq -r --arg s "${1:+ (rendered charts)}" '(if type == "array" then .[] else . end) | "checkov \(.check_type // "scan")\($s): \((.summary // .).resource_count // 0) resource(s), \((.summary // .).failed // 0) failed, \((.summary // .).passed // 0) passed"' "$json" >&2 || true
     [ "$p" -eq 0 ] || warn "checkov: ${p} parsing error(s): some files were not read"
     if [ "$rc" -gt 1 ] || { [ "$rc" -eq 1 ] && [ "$f" -eq 0 ]; }; then
       tool_error=1; error "checkov tool error (exit ${rc}, ${f} failed check(s) in ${json##*/})"
-    elif [ "$r" -eq 0 ] && [ "$p" -gt 0 ]; then
+    elif [ "$scan_r" -eq 0 ] && [ "$p" -gt 0 ]; then
       tool_error=1; error "checkov tool error: 0 resources and ${p} parsing error(s), nothing was read"
     fi
   else
     tool_error=1; error "checkov tool error (exit ${rc}, ${json##*/} missing or unreadable)"
   fi
-  resource_count=$((resource_count + r)); failed_count=$((failed_count + f)); parse_count=$((parse_count + p))
+  resource_count=$((resource_count + scan_r)); failed_count=$((failed_count + f)); parse_count=$((parse_count + p))
 }
+_ck_args "" "${CK_FRAMEWORKS[@]}" "${ck_skip_paths[@]}" ${tpl_skips[@]+"${tpl_skips[@]}"}
 _scan "" "$ROOT"
+# Checkov runs each framework in a worker and leaves out, with exit 0, one that died.
+if [ -n "$raw_k8s" ] && ! jq -e '[if type == "array" then .[] else . end | select(.check_type? == "kubernetes")] | length > 0' "$out_abs/checkov.json" >/dev/null 2>&1; then
+  tool_error=1; error "checkov tool error: no kubernetes result, although ${raw_k8s} is a Kubernetes manifest"
+fi
 if [ "$helm_state" = "scanned" ]; then
   # No --skip-path here: the skipped files are already gone, and the patterns are about
   # repository paths.
   _ck_args -charts kubernetes
-  _scan -charts "$tmp/charts"
+  _scan -charts "$tmp/render"
+  # Checkov drops a manifest it cannot parse without a parsing error.
+  if [ "$rendered_kind" = kind=1 ] && [ "$scan_r" -eq 0 ]; then
+    tool_error=1; error "checkov tool error: the rendered charts hold manifests, but Checkov read 0 resources from them"
+  fi
 else
   printf '%s\n' '{"runs":[]}' > "$tmp/iac-charts.sarif.json"
   printf '%s\n' '[]' > "$tmp/checkov-charts.json"
@@ -330,21 +378,19 @@ fi
 
 # ---------- Verdict (advisory) -----------------------------------------------
 # SKIPPED only for nothing to scan or a tool that is not available; RED for failed
-# checks; GREEN for none with at least one resource; ERROR (exit 1) when a scan left no
-# readable result, exited with anything but 0 / 1 (1 = failed checks), exited 1 with no
-# failed check recorded, or read nothing but failed to parse something, and when a chart
-# did not render. The SARIF is merged below only for RED and GREEN: code scanning closes
-# alerts that a run no longer lists, so an upload from a partial or empty result would
-# close them all.
+# checks; GREEN for none with at least one resource; ERROR (exit 1) for any tool error
+# above and for a chart that did not render. The SARIF is merged below only for RED and
+# GREEN: code scanning closes alerts that a run no longer lists, so an upload from a partial
+# or empty result would close them all.
 if [ "$helm_state" = "render-failed" ]; then
   tool_error=1
-  error "helm template failed (its message is above) for: ${not_rendered}. To leave a chart out, add a CK_SKIP_PATHS entry with a reason in scan-iac.sh"
+  error "helm template failed (its message is above) for: ${not_rendered}. Nothing is downloaded: vendor the chart's dependencies (commit them under its charts/ folder), or leave the chart out with a CK_SKIP_PATHS entry and a reason in scan-iac.sh"
 fi
 if [ "$tool_error" -eq 1 ]; then
   status="ERROR"
 elif [ "$helm_state" = "unavailable" ]; then
   status="SKIPPED"
-  warn "SKIPPED: Helm not available, the charts were not scanned (install it with scripts/tools.sh install helm4); the rest: ${resource_count} resource(s), ${failed_count} failed — not uploaded"
+  warn "SKIPPED: Helm not available, the charts were not scanned (install the default Helm: scripts/tools.sh install); the rest: ${resource_count} resource(s), ${failed_count} failed — not uploaded"
 elif [ "$failed_count" -gt 0 ]; then
   status="RED"
 elif [ "$resource_count" -eq 0 ]; then
@@ -355,59 +401,74 @@ else
 fi
 
 # ---------- Merge the SARIF reports --------------------------------------
-# Overwrite the empty Merged SARIF (written up-front, so it also exists on every other
-# path), see the SARIF note in the header. Checkov percent-encodes the uris (Python's quote,
-# jq's @uri with `/` kept): the known files are encoded the same way and looked up. A rendered
-# file <n>/<chart name>/<path> is <directory of chart n>/<path>; nothing else is guessed. One
-# run (code scanning takes one per category), so the rules are merged and the rule indexes
-# dropped. No fingerprint: the upload action adds the line hash. Code scanning shows 5000
-# results of a run and rejects a run above 25000; this repository is far below, so nothing
-# is cut here.
-dropped=0; suppressed=0
+# Checkov percent-encodes the uris (Python's quote, jq's @uri with `/` kept): the known files
+# are encoded the same way and looked up. A repository result names a known file, or an
+# existing untracked one (dropped and counted); anything else is ERROR. A rendered file
+# <n>/<chart name>/<path> is <directory of chart n>/<path>, which must be a known file
+# (else ERROR), except <n>/<chart name>/charts/...: a dependency chart, dropped and counted.
+# Suppressed results are left out. Chart results: one per rule and template, line 1, the
+# resources in the message. One run (code scanning takes one per category): the rules are
+# merged and the rule indexes dropped. No fingerprint: the upload action adds the line hash.
+# Code scanning shows 5000 results of a run and rejects a run above 25000; far below here.
+untracked=0; deps=0; suppressed=0
 if [ "$status" = "RED" ] || [ "$status" = "GREEN" ]; then
   charts_dir="$out_abs"; [ "$helm_state" = "scanned" ] || charts_dir="$tmp"
   if jq -n --slurpfile rs "$out_abs/iac.sarif.json" --slurpfile rj "$out_abs/checkov.json" \
       --slurpfile cs "$charts_dir/iac-charts.sarif.json" --slurpfile cj "$charts_dir/checkov-charts.json" \
-      --rawfile files "$tmp/files" --arg prefix "$git_prefix" '
+      --rawfile files "$tmp/known" --arg prefix "$git_prefix" \
+      --argjson dirs "$(jq -nc '$ARGS.positional' --args ${charts[@]+"${charts[@]}"})" \
+      --argjson names "$(jq -nc '$ARGS.positional' --args ${names[@]+"${names[@]}"})" '
       def enc: @uri | gsub("%2F"; "/");
       def entries: if type == "array" then .[] else . end;
       def failed: [entries | (.summary // .).failed // 0] | add // 0;
       def results: [.runs[].results[]?];
       def open: map(select((.suppressions // []) == []));
-      def uri: .locations[0].physicalLocation.artifactLocation.uri;
-      ($files | split("\u0000") | map({key: enc, value: true}) | from_entries | del(.[""])) as $known
-      | ($ARGS.positional | map(enc)) as $charts
-      | def chart_path: split("/") as $s | (try $charts[$s[0] | tonumber] catch null // "?/") + ($s[2:] | join("/"));
-      def located(path): map((uri // "" | path) as $u | select($known[$u])
-        | .locations[0].physicalLocation.artifactLocation = {uri: $u} | del(.ruleIndex));
+      def uri: .locations[0].physicalLocation.artifactLocation.uri // "";
+      ($files | split("\u0000") | map(select(. != "") | {key: enc, value: true}) | from_entries) as $known
+      | ($dirs | map(enc)) as $d | ($names | map(enc)) as $n
+      | def chart_loc: split("/") as $s
+          | if ($s | length) < 3 or ($s[0] | test("^(0|[1-9][0-9]*)$") | not) then {bad: .}
+            elif ($s[0] | tonumber) >= ($d | length) or $s[1] != $n[$s[0] | tonumber] then {bad: .}
+            elif $s[2] == "charts" then {dep: .}
+            elif $known[$d[$s[0] | tonumber] + ($s[2:] | join("/"))] then {repo: ($d[$s[0] | tonumber] + ($s[2:] | join("/")))}
+            else {bad: .} end;
+      def repo_loc: if $known[.] then {repo: .} else {untracked: .} end;
+      def place(loc): map(. + {_l: (uri | loc)});
+      def kept: map(select(._l.repo) | .locations[0].physicalLocation.artifactLocation = {uri: ($prefix | enc) + ._l.repo} | del(.ruleIndex, ._l));
       ($rs[0] | results) as $r | ($cs[0] | results) as $c
-      | ($r | open | located(.)) as $rl | ($c | open | located(chart_path)) as $cl
-      | [$cj[0] | entries | .results.failed_checks[]? | {check_id, resource, uri: (.file_path | ltrimstr("/") | enc | chart_path)}] as $cf
-      | ($cl | group_by([.ruleId, uri]) | map(.[0] | . as $x | uri as $u
-          | .message = {text: (.message.text + " Resources: " + ([$cf[] | select(.check_id == $x.ruleId and .uri == $u) | .resource] | unique | join(", ")))}
+      | ($r | open | place(repo_loc)) as $rp | ($c | open | place(chart_loc)) as $cp
+      | [$cj[0] | entries | .results.failed_checks[]? | {check_id, resource, uri: (.file_path | ltrimstr("/") | enc | chart_loc | .repo)}] as $cf
+      | ($cp | map(select(._l.repo)) | group_by([.ruleId, ._l.repo]) | map(.[0] | . as $x
+          | .message = {text: (.message.text + " Resources: " + ([$cf[] | select(.check_id == $x.ruleId and .uri == $x._l.repo) | .resource] | unique | join(", ")))}
           | .locations[0].physicalLocation.region = {startLine: 1})) as $cg
-      | {suppressed: (($r + $c | length) - ($r + $c | open | length)), total: ($r + $c | open | length), kept: ($rl + $cl | length),
+      | {suppressed: (($r + $c | length) - ($r + $c | open | length)), total: ($r + $c | open | length),
+         untracked: [$rp[]._l.untracked // empty], deps: [$cp[]._l.dep // empty], bad: [$cp[]._l.bad // empty] | unique,
          agree: (($r | open | length) >= ($rj[0] | failed) and ($c | open | length) >= ($cj[0] | failed)),
          sarif: {version: "2.1.0", runs: [($rs[0].runs[0] // $cs[0].runs[0] // {tool: {driver: {name: "Checkov"}}})
            | .tool.driver.rules = ([$rs[0], $cs[0] | .runs[].tool.driver.rules[]?] | unique_by(.id))
-           | .results = ($rl + $cg | map(.locations[0].physicalLocation.artifactLocation.uri |= ($prefix | enc) + .))]}}' \
-      --args ${charts[@]+"${charts[@]}"} > "$tmp/merged.json" 2> "$tmp/jq.err"; then
-    read -r total kept suppressed agree <<< "$(jq -r '[.total, .kept, .suppressed, .agree] | @tsv' "$tmp/merged.json")"
-    dropped=$((total - kept))
+           | .results = ($rp + $cg | kept)]}}' > "$tmp/merged.json" 2> "$tmp/jq.err"; then
+    jq -j '.untracked | unique | map(. + "\u0000") | add // ""' "$tmp/merged.json" | _py exists "$ROOT" "$tmp" > "$tmp/missing"
+    read -r total untracked deps suppressed agree kept <<< "$(jq -r '[.total, (.untracked | length), (.deps | length), .suppressed, .agree, (.sarif.runs[0].results | length)] | @tsv' "$tmp/merged.json")"
+    bad="$(jq -r '.bad | join(", ")' "$tmp/merged.json")"
     if [ "$agree" != "true" ]; then
       status="ERROR"
       error "checkov tool error: the SARIF disagrees with the JSON (${failed_count} failed checks, ${total} SARIF result(s), ${suppressed} suppressed): nothing is uploaded"
-    elif [ "$status" = "RED" ] && [ "$kept" -eq 0 ]; then
+    elif [ -n "$bad" ]; then
       status="ERROR"
-      error "checkov tool error: all ${total} result(s) are outside the tracked files: nothing is uploaded"
+      error "checkov tool error: rendered chart results that map to no tracked regular file: ${bad}"
+    elif [ -s "$tmp/missing" ]; then
+      status="ERROR"
+      error "checkov tool error: results that name no repository file: $(tr '\0' ' ' < "$tmp/missing")"
     else
       jq '.sarif' "$tmp/merged.json" > "$merged_sarif"
+      [ "$untracked" -eq 0 ] || warn "checkov: dropped ${untracked} result(s) in files git does not track"
+      [ "$deps" -eq 0 ] || warn "checkov: dropped ${deps} result(s) in a dependency chart, not scanned here"
+      [ "$status" != "RED" ] || [ "$kept" -gt 0 ] || warn "checkov: nothing kept (all ${total} result(s) dropped): the upload carries an empty run"
     fi
   else
     status="ERROR"
     error "checkov tool error: the SARIF is missing or invalid although the JSON was readable ($(<"$tmp/jq.err"))"
   fi
-  [ "$dropped" -eq 0 ] || warn "checkov: dropped ${dropped} of ${total} SARIF result(s) outside the tracked files (kept in the JSON reports)"
   [ "$suppressed" -eq 0 ] || warn "checkov: ${suppressed} suppressed result(s) left out of the SARIF (kept in the JSON reports)"
   if [ "$status" = "RED" ]; then
     warn "checkov reported ${failed_count} misconfiguration(s) in ${resource_count} resource(s) (exit ${ck_rc}) — advisory, not blocking"
@@ -425,9 +486,12 @@ jq -n \
   --argjson resources "$resource_count" \
   --argjson failed "$failed_count" \
   --argjson parsing "$parse_count" \
-  --argjson dropped "$dropped" \
+  --argjson dropped "$((untracked + deps))" \
+  --argjson deps "$deps" \
   --argjson suppressed "$suppressed" \
-  '{tool:$tool, framework:$frameworks, exit_code:$rc, resources_scanned:$resources, failed:$failed, parsing_errors:$parsing, dropped_results:$dropped, suppressed_results:$suppressed, helm:$helm, status:$status}' \
+  --argjson unread "${#unread[@]}" \
+  --arg config "$ck_config" \
+  '{tool:$tool, framework:$frameworks, exit_code:$rc, resources_scanned:$resources, failed:$failed, parsing_errors:$parsing, dropped_results:$dropped, dependency_results:$deps, suppressed_results:$suppressed, unscanned_rendered_files:$unread, checkov_config:$config, helm:$helm, status:$status}' \
   > "$report"
 success "iac reports written: ${report}, ${merged_sarif}"
 

@@ -93,7 +93,8 @@ def test_the_pattern_catches_the_shapes() -> None:
 
 
 def test_the_scanners_fallback_greps_files_in_batches() -> None:
-    for name in ("infra/security/local/scan-iac.sh", "infra/security/local/scan-k8s.sh"):
+    # scan-iac.sh reads the repository's file list instead (no tree walk, no grep).
+    for name in ("infra/security/local/scan-k8s.sh",):
         text = (ROOT / name).read_text("utf-8").replace("\\\n", " ")
         greps = [
             ln for ln in text.splitlines() if "-exec grep" in ln and not ln.lstrip().startswith("#")
