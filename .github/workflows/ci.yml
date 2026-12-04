@@ -169,16 +169,16 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .tools
-          key: tools-repo-shellcheck-bats-yq-kyverno-squawk-oasdiff-lychee-helm4-promtool-mise-${{ runner.os }}-${{ hashFiles('tools/pins.tsv', 'mise.toml', 'mise.lock') }}
+          key: tools-repo-shellcheck-bats-yq-kyverno-squawk-oasdiff-lychee-helm4-promtool-jq-mise-${{ runner.os }}-${{ hashFiles('tools/pins.tsv', 'mise.toml', 'mise.lock') }}
       - name: Install the pinned tools
         run: |
-          scripts/tools.sh install shellcheck bats yq kyverno squawk oasdiff lychee helm4 promtool mise
+          scripts/tools.sh install shellcheck bats yq kyverno squawk oasdiff lychee helm4 promtool jq mise
           echo "$PWD/.tools/bin" >> "$GITHUB_PATH"
       - if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.tools-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .tools
-          key: tools-repo-shellcheck-bats-yq-kyverno-squawk-oasdiff-lychee-helm4-promtool-mise-${{ runner.os }}-${{ hashFiles('tools/pins.tsv', 'mise.toml', 'mise.lock') }}
+          key: tools-repo-shellcheck-bats-yq-kyverno-squawk-oasdiff-lychee-helm4-promtool-jq-mise-${{ runner.os }}-${{ hashFiles('tools/pins.tsv', 'mise.toml', 'mise.lock') }}
       - name: Shellcheck
         run: bash scripts/ci/shell-lint.sh
       - name: Secret templates
@@ -324,7 +324,7 @@ jobs:
       - name: Install the pinned tools
         if: steps.detect.outputs.template == 'true'
         run: |
-          scripts/tools.sh install uv helm4 helm-unittest yq node pnpm promtool crd-sources bats shellcheck
+          scripts/tools.sh install uv helm4 helm-unittest yq jq node pnpm promtool crd-sources bats shellcheck
           echo "$PWD/.tools/bin" >> "$GITHUB_PATH"
       # The adoption sorts and formats the renamed Python with this tree's ruff, from the lock.
       - name: Install this tree's backend from its lock
@@ -392,7 +392,7 @@ jobs:
       # The tools the copy's bats suites and doc-link check run, beyond those installed above.
       - name: Install the tools for the copy's bats suites and doc links
         if: steps.detect.outputs.template == 'true' && github.event_name != 'pull_request'
-        run: scripts/tools.sh install mise kyverno squawk oasdiff lychee
+        run: scripts/tools.sh install mise jq kyverno squawk oasdiff lychee
       - name: The copy's bats suites and doc links
         if: steps.detect.outputs.template == 'true' && github.event_name != 'pull_request'
         timeout-minutes: 30
@@ -481,9 +481,9 @@ jobs:
         with:
           persist-credentials: false
       # A read of the vendors' public signatures (registry, Rekor): no secret, no login, no id-token.
-      - name: Install the pinned cosign
+      - name: Install the pinned cosign and jq
         run: |
-          scripts/tools.sh install cosign
+          scripts/tools.sh install cosign jq
           echo "$PWD/.tools/bin" >> "$GITHUB_PATH"
       - name: Verify the base images' signatures
         run: bash infra/security/local/verify-base-images.sh
@@ -530,6 +530,13 @@ jobs:
     permissions:
       contents: read
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned jq
+        run: |
+          scripts/tools.sh install jq
+          echo "$PWD/.tools/bin" >> "$GITHUB_PATH"
       - name: Require every blocking job
         env:
           NEEDS: ${{ toJSON(needs) }}

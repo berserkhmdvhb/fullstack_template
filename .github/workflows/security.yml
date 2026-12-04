@@ -132,6 +132,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Install the pinned jq
+        run: |
+          scripts/tools.sh install jq
+          echo "$PWD/.tools/bin" >> "$GITHUB_PATH"
       - uses: ./.github/actions/setup-backend
       - name: Audit the installed environment
         run: |
@@ -235,7 +239,7 @@ jobs:
         run: |
           # Outside the workspace, so the scanners never read the tool archives.
           export TOOLS_DIR="${RUNNER_TEMP}/tools"
-          scripts/tools.sh install yq
+          scripts/tools.sh install yq jq
           mkdir -p "${RUNNER_TEMP}/bin"
           echo "${TOOLS_DIR}/bin" >> "$GITHUB_PATH"
           echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"

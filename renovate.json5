@@ -452,6 +452,14 @@
       "extractVersion": "^lychee-v(?<version>[0-9].*)$"
     },
     {
+      // jq's release tags are `jq-<version>`.
+      "description": "jq: tags are jq-<version>",
+      "matchManagers": ["mise"],
+      "matchFileNames": ["mise.toml"],
+      "matchDepNames": ["aqua:jqlang/jq"],
+      "extractVersion": "^jq-(?<version>\\d+\\.\\d+(?:\\.\\d+)?)$"
+    },
+    {
       // Last, so it overrides the per-dependency-type types that config:recommended's presets set.
       "description": "Every update's pull request title is fix(deps)",
       "matchPackageNames": ["*"],

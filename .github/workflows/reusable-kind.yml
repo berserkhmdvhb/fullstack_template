@@ -76,7 +76,7 @@ jobs:
       # PyYAML: each gets a venv from its hashed lock.
       - name: Install the pinned tools
         run: |
-          scripts/tools.sh install helm4 kubectl kubectl-floor kind ct yq node pnpm crd-sources cosign kyverno-chart external-secrets-chart
+          scripts/tools.sh install helm4 kubectl kubectl-floor kind ct yq jq node pnpm crd-sources cosign kyverno-chart external-secrets-chart
           echo "$PWD/.tools/bin" >> "$GITHUB_PATH"
           for tool in yamllint yamale pyyaml; do
             python3 -m venv "$RUNNER_TEMP/${tool}"
