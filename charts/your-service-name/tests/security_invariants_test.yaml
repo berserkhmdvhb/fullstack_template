@@ -64,6 +64,32 @@ tests:
       - equal: {path: 'spec.template.spec.initContainers[0].securityContext.allowPrivilegeEscalation', value: false}
       - equal: {path: 'spec.template.spec.initContainers[0].securityContext.capabilities', value: {drop: [ALL]}}
 
+  - it: the migration container and its wait-for-db have a read-only root; both write /tmp, an emptyDir
+    template: migration-job.yaml
+    asserts:
+      - equal: {path: 'spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem', value: true}
+      - equal: {path: 'spec.template.spec.initContainers[0].securityContext.readOnlyRootFilesystem', value: true}
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: tmp, mountPath: /tmp}
+      - contains:
+          path: spec.template.spec.initContainers[0].volumeMounts
+          content: {name: tmp, mountPath: /tmp}
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: tmp, emptyDir: {medium: Memory, sizeLimit: 128Mi}}
+
+  - it: with a database CA the migration keeps its /tmp volume next to the CA
+    template: migration-job.yaml
+    set: {database: {tls: {caSecret: {name: db-ca-secret, key: ca.pem}}}}
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: tmp, emptyDir: {medium: Memory, sizeLimit: 128Mi}}
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: db-ca, mountPath: /etc/db-ca, readOnly: true}
+
   # ---- the in-cluster PostgreSQL and its backups ----
   - it: PostgreSQL runs non-root uid 999 with seccomp; its container cannot escalate and drops every capability
     template: postgresql-statefulset.yaml
@@ -71,7 +97,74 @@ tests:
       - equal: {path: spec.template.spec.securityContext.runAsNonRoot, value: true}
       - equal: {path: spec.template.spec.securityContext.runAsUser, value: 999}
       - equal: {path: spec.template.spec.securityContext.seccompProfile, value: {type: RuntimeDefault}}
-      - equal: {path: 'spec.template.spec.containers[0].securityContext', value: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}}
+      - equal: {path: 'spec.template.spec.containers[0].securityContext', value: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}}
+
+  - it: PostgreSQL and the backup Pods never mount an API token
+    templates: [postgresql-statefulset.yaml, pg-backup-verify-cronjob.yaml]
+    asserts:
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+        template: postgresql-statefulset.yaml
+      - equal: {path: spec.jobTemplate.spec.template.spec.automountServiceAccountToken, value: false}
+        template: pg-backup-verify-cronjob.yaml
+
+  - it: the daily backup Pod never mounts an API token
+    template: pg-backup-cronjob.yaml
+    documentSelector: {path: kind, value: CronJob}
+    asserts:
+      - equal: {path: spec.jobTemplate.spec.template.spec.automountServiceAccountToken, value: false}
+
+  - it: PostgreSQL writes only its data volume, /var/run/postgresql and /tmp (the last two emptyDirs)
+    template: postgresql-statefulset.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: run, mountPath: /var/run/postgresql}
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: tmp, mountPath: /tmp}
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: run, emptyDir: {medium: Memory, sizeLimit: 16Mi}}
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: tmp, emptyDir: {medium: Memory, sizeLimit: 128Mi}}
+
+  - it: PostgreSQL keeps its credentials, /tmp and run volumes without the backup volume
+    template: postgresql-statefulset.yaml
+    set: {postgresql: {backup: {enabled: false}}}
+    asserts:
+      - lengthEqual: {path: spec.template.spec.volumes, count: 3}
+
+  - it: the database StatefulSet carries the Checkov skip for the postgres UID
+    template: postgresql-statefulset.yaml
+    asserts:
+      - matchRegex:
+          path: 'metadata.annotations["checkov.io/skip1"]'
+          pattern: '^CKV_K8S_40=.*UID.*data migration.*database operator'
+
+  - it: the backup container has a read-only root and write /tmp, an emptyDir, besides /backup
+    template: pg-backup-cronjob.yaml
+    documentSelector: {path: kind, value: CronJob}
+    asserts:
+      - equal: {path: 'spec.jobTemplate.spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem', value: true}
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].volumeMounts
+          content: {name: tmp, mountPath: /tmp}
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.volumes
+          content: {name: tmp, emptyDir: {medium: Memory, sizeLimit: 128Mi}}
+
+  - it: the backup verify container has a read-only root and write /tmp, an emptyDir, besides /backup
+    template: pg-backup-verify-cronjob.yaml
+    documentSelector: {path: kind, value: CronJob}
+    asserts:
+      - equal: {path: 'spec.jobTemplate.spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem', value: true}
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].volumeMounts
+          content: {name: tmp, mountPath: /tmp}
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.volumes
+          content: {name: tmp, emptyDir: {medium: Memory, sizeLimit: 128Mi}}
 
   - it: the daily backup keeps a bounded history and runs non-root uid 10001 with seccomp
     template: pg-backup-cronjob.yaml
@@ -114,8 +207,8 @@ tests:
       - hasDocuments: {count: 0}
         template: secret.yaml
       - contains:
-          path: spec.template.spec.containers[0].envFrom
-          content: {secretRef: {name: managed-secret}}
+          path: spec.template.spec.volumes
+          content: {name: app-secret, secret: {secretName: managed-secret, defaultMode: 288}}
         template: backend-deployment.yaml
 
   - it: values.production.yaml leaves the secret values empty and renders no app Secret
@@ -164,6 +257,24 @@ tests:
       - equal: {path: 'spec.template.spec.containers[0].image', value: "reg.svc.test/app/frontend@sha256:2222222222222222222222222222222222222222222222222222222222222222"}
         template: frontend-deployment.yaml
 
+  - it: ci/scan-iac.yaml (the IaC scan's values) puts every workload image on a digest
+    templates: [backend-deployment.yaml, frontend-deployment.yaml, migration-job.yaml, postgresql-statefulset.yaml, pg-backup-cronjob.yaml]
+    values: [../ci/scan-iac.yaml]
+    asserts:
+      - matchRegex: {path: 'spec.template.spec.containers[0].image', pattern: '@sha256:0000000000000000000000000000000000000000000000000000000000000000$'}
+        template: backend-deployment.yaml
+      - matchRegex: {path: 'spec.template.spec.containers[0].image', pattern: '@sha256:0000000000000000000000000000000000000000000000000000000000000000$'}
+        template: frontend-deployment.yaml
+      - matchRegex: {path: 'spec.template.spec.containers[0].image', pattern: '@sha256:0000000000000000000000000000000000000000000000000000000000000000$'}
+        template: migration-job.yaml
+      - matchRegex: {path: 'spec.template.spec.initContainers[0].image', pattern: '@sha256:0000000000000000000000000000000000000000000000000000000000000000$'}
+        template: migration-job.yaml
+      - matchRegex: {path: 'spec.template.spec.containers[0].image', pattern: '@sha256:0000000000000000000000000000000000000000000000000000000000000000$'}
+        template: postgresql-statefulset.yaml
+      - matchRegex: {path: 'spec.jobTemplate.spec.template.spec.containers[0].image', pattern: '@sha256:0000000000000000000000000000000000000000000000000000000000000000$'}
+        template: pg-backup-cronjob.yaml
+        documentIndex: 0
+
   - it: global.imagePullSecrets reaches every app Pod
     templates: [backend-deployment.yaml, frontend-deployment.yaml, migration-job.yaml]
     set: {global: {imagePullSecrets: [registry-credentials]}}
@@ -182,15 +293,21 @@ tests:
     asserts:
       - notExists: {path: spec.template.spec.imagePullSecrets}
 
-  - it: the migration's DATABASE_URL is assembled from the Secret's keys, never a literal password
-    template: migration-job.yaml
+  - it: the backend and the migration take no secret from the environment, only the mounted files
+    templates: [backend-deployment.yaml, migration-job.yaml]
     asserts:
+      - notExists: {path: 'spec.template.spec.containers[0].env[?(@.valueFrom)]'}
+      - notExists: {path: 'spec.template.spec.containers[0].env[?(@.name=="DATABASE_URL")]'}
+      - notExists: {path: 'spec.template.spec.containers[0].envFrom[?(@.secretRef)]'}
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: app-secret, mountPath: /run/secrets/app, readOnly: true}
       - contains:
           path: spec.template.spec.containers[0].env
-          content: {name: DATABASE_URL, value: "postgresql+asyncpg://$(DB_USER):$(DB_PASSWORD)@$(DB_HOST):$(DB_PORT)/$(DB_NAME)"}
+          content: {name: SECRETS_DIR, value: /run/secrets/app}
       - contains:
-          path: spec.template.spec.containers[0].env
-          content: {name: DB_PASSWORD, valueFrom: {secretKeyRef: {name: svc-your-service-name-secret, key: DB_PASSWORD}}}
+          path: spec.template.spec.volumes
+          content: {name: app-secret, secret: {secretName: svc-your-service-name-secret, defaultMode: 288}}
 
   # ---- render-time checks and the schema ----
   - it: an external database without an egress CIDR fails the render

@@ -38,6 +38,12 @@ Every variable the Python backend reads is declared once, in `Settings`
 (`src/your_service_name/backend/settings.py`), and validated at startup: an invalid value stops
 the backend with one error naming each problem. Names are case-sensitive.
 
+`SECRETS_DIR` is not a setting: it says where settings come from. When it is set, each setting
+is also read from the file of its name in that directory (a mounted Secret, one file per key;
+the Helm chart mounts the app Secret at `/run/secrets/app`). A real environment variable still
+wins over a file. A path that is not a directory stops the backend at startup, so a deploy that
+mounted nothing cannot fall back to SQLite. Unset, nothing changes.
+
 `ENV` selects the deployment environment. When it is `production` (or `prod`, case-insensitive) the
 rules in the last column are enforced at startup, and a violation stops the backend. Any other value
 leaves them off, and an unset `ENV` is `dev`. The chart's production values set `ENV=production`, so

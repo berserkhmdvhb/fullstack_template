@@ -13,6 +13,9 @@ metadata:
   labels:
 {{- include "chart.labels" . | nindent 4 }}
     app.kubernetes.io/component: postgresql
+  annotations:
+    # Checkov's per-resource skip (the other workloads keep the check): wiki/ci-cd.md.
+    checkov.io/skip1: CKV_K8S_40=The database runs as the postgres image's UID; existing data directories are owned by it, so a new UID needs a data migration; revisit with a database operator
 spec:
   serviceName: {{ include "chart.fullname" . }}-postgresql
   replicas: 1
@@ -27,6 +30,8 @@ spec:
 {{- include "chart.labels" . | nindent 8 }}
         app.kubernetes.io/component: postgresql
     spec:
+      # These Pods never call the Kubernetes API.
+      automountServiceAccountToken: false
       # Non-root UID matching fsGroup: the official postgres image starts as root
       # and drops privileges itself, so a bare runAsNonRoot would fail. PGDATA is a
       # sub-dir of the mount so initdb can create it fresh on the writable volume.
@@ -49,31 +54,33 @@ spec:
           args: ["-c", "port={{ include "chart.dbPort" . }}"]
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true   # writable paths are the data volume and the emptyDirs below
             capabilities:
               drop: ["ALL"]
           ports:
             - containerPort: {{ include "chart.dbPort" . }}
               name: postgres
           env:
-            - name: POSTGRES_USER
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "chart.fullname" . }}-db-credentials
-                  key: username
-            - name: POSTGRES_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  {{- include "chart.pgPasswordRef" . | nindent 18 }}
-            - name: POSTGRES_DB
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "chart.fullname" . }}-db-credentials
-                  key: database
+            # The image reads the credentials from the files (the projected volume below).
+            - name: POSTGRES_USER_FILE
+              value: /run/secrets/postgres/POSTGRES_USER
+            - name: POSTGRES_PASSWORD_FILE
+              value: /run/secrets/postgres/POSTGRES_PASSWORD
+            - name: POSTGRES_DB_FILE
+              value: /run/secrets/postgres/POSTGRES_DB
             - name: PGDATA
               value: /var/lib/postgresql/data/pgdata
           volumeMounts:
             - name: postgresql-data
               mountPath: /var/lib/postgresql/data
+            # The server's socket and lock file, and its scratch space.
+            - name: run
+              mountPath: /var/run/postgresql
+            - name: tmp
+              mountPath: /tmp
+            - name: db-credentials
+              mountPath: /run/secrets/postgres
+              readOnly: true
             {{- if .Values.postgresql.backup.enabled }}
             # The backup PVC's first consumer, from the install on: a WaitForFirstConsumer class binds
             # it when this Pod schedules, so helm --wait never waits on a Pending PVC. Read-only:
@@ -101,12 +108,22 @@ spec:
             periodSeconds: 5
             timeoutSeconds: 3
             failureThreshold: 6
-      {{- if .Values.postgresql.backup.enabled }}
       volumes:
+        - name: db-credentials
+          {{- include "chart.pgClientSecretsVolume" (dict "ctx" . "user" "POSTGRES_USER" "database" "POSTGRES_DB" "password" "POSTGRES_PASSWORD") | nindent 10 }}
+        - name: run
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Mi
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 128Mi
+        {{- if .Values.postgresql.backup.enabled }}
         - name: backup
           persistentVolumeClaim:
             claimName: {{ include "chart.fullname" . }}-pg-backup-pvc
-      {{- end }}
+        {{- end }}
   volumeClaimTemplates:
     - metadata:
         name: postgresql-data

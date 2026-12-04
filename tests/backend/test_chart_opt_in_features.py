@@ -90,7 +90,7 @@ class TestTracing:
         assert _env(docs, BACKEND)["OTEL_SERVICE_NAME"] == "orders"
 
     def test_the_collector_headers_are_never_rendered(self, helm: str) -> None:
-        """They come from the app Secret (envFrom), not from a chart value."""
+        """They come from the app Secret (a mounted file), not from a chart value."""
         result = _run(helm, *self.ARGS)
         assert "OTEL_EXPORTER_OTLP_HEADERS" not in result.stdout
 

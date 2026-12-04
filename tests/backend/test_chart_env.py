@@ -9,14 +9,16 @@ from typing import Any
 import pytest
 import yaml
 from pydantic import ValidationError
+from sqlalchemy.engine import make_url
 
 from tests.backend.test_chart_request_limits import rendered_config
 from your_service_name.backend.settings import Settings
 
 CHART = Path(__file__).resolve().parents[2] / "charts" / "your-service-name"
-# The chart assembles DATABASE_URL for the backend (templates/_helpers.tpl); any Postgres URL
-# stands in for it here. Obviously fake.
-CHART_DATABASE_URL = "postgresql+asyncpg://app:fake@db.example.test:5432/app"
+# The backend builds its URL from DB_HOST/DB_PORT/DB_NAME (the ConfigMap) and the user and password
+# files of the mounted app Secret (SECRETS_DIR); the fixture below stands in for the mount.
+# Obviously fake.
+FAKE_SECRETS = {"DB_USER": "app", "DB_PASSWORD": "fake-not-real"}
 
 
 def _config(env: str) -> dict[str, Any]:
@@ -29,9 +31,16 @@ def _config(env: str) -> dict[str, Any]:
 
 
 @pytest.fixture(autouse=True)
-def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
+def _clean_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """No field in the environment, no .env, and the app Secret mounted as files."""
+    monkeypatch.chdir(tmp_path)
     for name in Settings.model_fields:
         monkeypatch.delenv(name, raising=False)
+    mount = tmp_path / "secrets"
+    mount.mkdir()
+    for name, value in FAKE_SECRETS.items():
+        (mount / name).write_text(value)
+    monkeypatch.setenv("SECRETS_DIR", str(mount))
 
 
 def test_production_values_set_env_production() -> None:
@@ -45,16 +54,17 @@ def test_other_environments_are_not_production(env: str) -> None:
 
 
 def _chart_settings(env: str, *, drop: tuple[str, ...] = (), **extra: str) -> Settings:
-    """Settings as the backend sees them in ``env``: ConfigMap + chart DATABASE_URL + ``extra``,
-    without the ``drop`` keys."""
+    """Settings as the backend sees them in ``env``: the rendered ConfigMap (DB_HOST included) +
+    the mounted secret files + ``extra``, without the ``drop`` keys. No DATABASE_URL: the URL
+    is built from the parts, as in the cluster."""
     config = {k: v for k, v in _config(env).items() if k in Settings.model_fields and k not in drop}
-    config.setdefault("DATABASE_URL", CHART_DATABASE_URL)
+    config["DB_HOST"] = rendered_config(env)["DB_HOST"]
     return Settings(**{**config, **extra})
 
 
 @pytest.mark.parametrize("env", ["dev", "qa", "local"])
 def test_non_production_configuration_starts_the_backend(env: str) -> None:
-    """The ConfigMap + chart-assembled DATABASE_URL pass Settings validation."""
+    """The ConfigMap + a database URL pass Settings validation."""
     _chart_settings(env)
 
 
@@ -81,6 +91,15 @@ def test_production_without_its_auth_mode_refuses_to_start_on_auth_alone() -> No
 def test_production_starts_once_an_auth_mode_is_added() -> None:
     settings = _chart_settings("production", AUTH_MODE="gateway", AUTH_PROXY_CIDRS="10.20.0.0/16")
     assert settings.AUTH_MODE == "gateway"
+
+
+def test_the_chart_configuration_builds_a_postgres_url_from_its_parts() -> None:
+    """The backend must not fall back to SQLite: the URL comes from the ConfigMap and the files."""
+    url = make_url(_chart_settings("dev").database_url or "")
+    assert url.drivername == "postgresql+asyncpg"
+    assert (url.username, url.password) == (FAKE_SECRETS["DB_USER"], FAKE_SECRETS["DB_PASSWORD"])
+    assert url.host == rendered_config("dev")["DB_HOST"]
+    assert url.database == _config("dev")["DB_NAME"]
 
 
 def test_production_values_do_not_opt_in_to_anonymous() -> None:

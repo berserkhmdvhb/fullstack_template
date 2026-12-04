@@ -97,7 +97,8 @@ def test_the_job_runs_the_migration_module_with_the_backend_image() -> None:
         "the image has no shell"
     )
     env = {e["name"]: e["value"] for e in container["env"] if "value" in e}
-    assert env["DATABASE_URL"].startswith("postgresql+asyncpg://$(DB_USER):$(DB_PASSWORD)@")
+    assert env["SECRETS_DIR"] == "/run/secrets/app"
+    assert "DATABASE_URL" not in env
     assert pod["securityContext"]["runAsNonRoot"] is True
     assert container["securityContext"]["allowPrivilegeEscalation"] is False
     assert "backend" in container["image"]
@@ -253,13 +254,12 @@ def test_each_database_value_in_the_job_equals_the_configmaps(
 
 
 def test_the_job_env_names_are_settings_the_runner_reads() -> None:
-    """Only settings the migration runner reads: the URL and the connect and TLS arguments."""
+    """Only settings the migration runner reads: the URL parts and the connect and TLS arguments."""
     pod = _job("production")["spec"]["template"]["spec"]
     reads = {
-        "DATABASE_URL",
+        "SECRETS_DIR",  # where the user and password files are
         "ENV",  # the runner keeps the production database checks
-        "DB_USER",  # expanded into DATABASE_URL
-        "DB_PASSWORD",
+        "DB_USER_FILE",  # the wait step's user label, read from a file
         "DB_HOST",
         "DB_PORT",
         "DB_NAME",

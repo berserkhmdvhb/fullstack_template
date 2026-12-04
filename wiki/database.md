@@ -24,7 +24,7 @@ The backend uses **PostgreSQL** as the primary database with a **SQLite fallback
 
 ```mermaid
 flowchart TB
-    Env["DATABASE_URL env var"] --> Resolve{"Set?"}
+    Env["DATABASE_URL or DB_HOST"] --> Resolve{"Set?"}
     Resolve -->|"Yes"| PG["PostgreSQL<br/>via asyncpg"]
     Resolve -->|"No"| SQLite["SQLite<br/>via aiosqlite"]
     PG --> Engine["AsyncEngine"]
@@ -45,8 +45,15 @@ flowchart TB
 DATABASE_URL=postgresql+asyncpg://user:password@host:5432/dbname
 
 # SQLite (development fallback)
-# Used automatically when DATABASE_URL is not set
+# Used automatically when neither a URL nor DB_HOST is set
 ```
+
+Without `TEST_DATABASE_URL` or `DATABASE_URL`, setting `DB_HOST` builds the URL: `postgresql+asyncpg`
+from `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` and `DB_PASSWORD`, with the password escaped (any
+character works). An unset `DB_PASSWORD` builds a URL without one (Cloud SQL IAM authentication).
+The Helm chart uses this form: the host, port and name come from the ConfigMap, and the user and
+password are files of the app Secret under `SECRETS_DIR` (see
+[Environment variables](environment-variables.md)).
 
 ### Docker Compose
 
@@ -100,7 +107,7 @@ one**, so every timestamp the API returns carries an explicit offset.
 # src/your_service_name/backend/db/engine.py
 
 def _resolve_database_url(settings: Settings) -> str:
-    """TEST_DATABASE_URL > DATABASE_URL > SQLite fallback (settings.SQLITE_PATH)"""
+    """TEST_DATABASE_URL > DATABASE_URL > the DB_HOST parts > SQLite fallback (settings.SQLITE_PATH)"""
     url = settings.database_url
     if url:
         return url
@@ -381,7 +388,7 @@ Client role through Workload Identity.
 - **Render checks.** The proxy needs `postgresql.enabled=false` (the host is `127.0.0.1`, the in-cluster
   database would be unused) and `config.DB_SSLMODE` unset or `disable`: the proxy encrypts to Cloud SQL, the hop
   to loopback is local, and a verifying mode fails against the plaintext listener (production's `verify-full`
-  must be overridden). The backend's production check accepts `disable` because its `DATABASE_URL` names a
+  must be overridden). The backend's production check accepts `disable` because its database URL (built from `DB_HOST`) names a
   loopback host (`_is_loopback_database`); the Job's runner applies the same check.
 - **Startup.** The sidecar runs with `--health-check`, `--http-port` (`cloudSqlProxy.healthPort`) and
   `--http-address=0.0.0.0` (the kubelet probes the Pod IP) and has a startup probe on `/startup`, so the main
@@ -390,8 +397,8 @@ Client role through Workload Identity.
   `127.0.0.1`, and the default-deny policy keeps other Pods out, so only the kubelet probes it.
 - **IAM authentication.** Set `autoIamAuthn`, grant the Cloud SQL Instance User role, and use the database
   user `<service-account>@<project>.iam`. The proxy supplies the password, so `DB_PASSWORD` may be missing from
-  the app Secret (the Job reads it as an optional key; drop it from `secrets.externalSecret.keys`). An absent
-  key leaves the literal `$(DB_PASSWORD)` in the URL, which the proxy ignores.
+  the app Secret (drop it from `secrets.externalSecret.keys`). An absent key is just no `DB_PASSWORD`
+  file, and the settings build the URL without a password.
 - Your own sidecars still go in `backend.extraInitContainers`, ahead of the proxy. `guards.rejectPlaceholders`
   refuses the placeholder instance connection name.
 
@@ -492,53 +499,9 @@ class InMemoryEchoRepository:
 
 ### Option 1: In-Cluster StatefulSet (Dev/Testing)
 
-For development and testing, use the included PostgreSQL StatefulSet:
-
-```yaml
-# now in the Helm chart: charts/your-service-name/templates/postgresql-statefulset.yaml (in-cluster DB, dev/testing only; k8s/ tree removed)
-apiVersion: apps/v1
-kind: StatefulSet
-metadata:
-  name: your-service-name-postgresql
-  namespace: your-service-name-db
-spec:
-  replicas: 1
-  selector:
-    matchLabels:
-      app.kubernetes.io/name: your-service-name-postgresql
-  template:
-    spec:
-      containers:
-        - name: postgresql
-          image: postgres:16-alpine
-          env:
-            - name: POSTGRES_USER
-              valueFrom:
-                secretKeyRef:
-                  name: your-service-name-db-credentials
-                  key: username
-            - name: POSTGRES_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: your-service-name-db-credentials
-                  key: password
-            - name: POSTGRES_DB
-              valueFrom:
-                secretKeyRef:
-                  name: your-service-name-db-credentials
-                  key: database
-          volumeMounts:
-            - name: postgresql-storage
-              mountPath: /var/lib/postgresql/data
-  volumeClaimTemplates:
-    - metadata:
-        name: postgresql-storage
-      spec:
-        accessModes: ["ReadWriteOnce"]
-        resources:
-          requests:
-            storage: 10Gi
-```
+For development and testing, use the included PostgreSQL StatefulSet. It is [`postgresql-statefulset.yaml`](../charts/your-service-name/templates/postgresql-statefulset.yaml). It reads
+the database's credentials from files (`POSTGRES_USER_FILE`, `POSTGRES_PASSWORD_FILE`, `POSTGRES_DB_FILE`), not from
+environment variables.
 
 **Pros**: Simple, self-contained, no external dependencies  
 **Cons**: Not suitable for production, no high availability, manual backup required
@@ -564,8 +527,9 @@ stringData:
 ```
 
 Point the chart at the managed database via `values.production.yaml` — the chart renders `DB_HOST`
-(and the `:5432` egress allow when `externalDatabase.egressCIDR` is set) from these values; the app
-assembles `DATABASE_URL` from `DB_HOST`/`DB_USER`/`DB_PASSWORD`/`DB_NAME` at runtime:
+(and the `:5432` egress allow when `externalDatabase.egressCIDR` is set) from these values; the
+backend builds its database URL at runtime from `DB_HOST`, `DB_PORT` and `DB_NAME` (ConfigMap) and
+the `DB_USER` and `DB_PASSWORD` files of the app Secret:
 
 ```yaml
 # charts/your-service-name/values.production.yaml
@@ -609,6 +573,13 @@ the chart keeps them deployable on any storage class:
   run with `fsGroup: 999` and `fsGroupChangePolicy: OnRootMismatch`, so the kubelet gives the volume
   one group and never flips it between them, and the jobs write it through that group. The data
   volume is mounted by PostgreSQL alone and keeps its ownership.
+- **The credentials are files, not environment variables.** PostgreSQL gets `POSTGRES_USER_FILE`,
+  `POSTGRES_PASSWORD_FILE` and `POSTGRES_DB_FILE` (the image reads them) from a read-only projected
+  volume at `/run/secrets/postgres`; the backup and verify jobs mount the same values at
+  `/run/secrets/db`, and [`files/pg-client-lib.sh`](../charts/your-service-name/files/pg-client-lib.sh)
+  (sourced by both) writes the libpq password file in `/tmp` (mode 0600, the password never in argv or the
+  environment). The password's source is the same as before (`postgresql.existingSecret`, else the
+  synced `<fullname>-db-password`, else `<fullname>-db-credentials`).
 - **PostgreSQL follows the backup volume's placement.** Because it mounts the backup PVC, the
   PostgreSQL Pod can only run where that volume can attach. Two cases leave the database itself
   `Pending` (`kubectl -n <ns>-db describe pod <fullname>-postgresql-0` shows a volume node affinity
@@ -646,59 +617,9 @@ kubectl -n <ns>-db delete job backup-check
 A `Permission denied` on `/backup/...` in that log means the volume's group is not writable.
 
 The kind job runs one backup and its verification on every pull request
-([Infrastructure, Local cluster (kind)](./infrastructure.md#local-cluster-kind)). The core of the job:
-
-```yaml
-# now in the Helm chart: charts/your-service-name/templates/pg-backup-cronjob.yaml
-apiVersion: batch/v1
-kind: CronJob
-metadata:
-  name: your-service-name-pg-backup
-  namespace: your-service-name-db
-spec:
-  schedule: "0 2 * * *"   # Daily at 2 AM UTC
-  jobTemplate:
-    spec:
-      template:
-        spec:
-          containers:
-            - name: pg-backup
-              image: postgres:16-alpine
-              command:
-                - /bin/sh
-                - -c
-                - |
-                  TIMESTAMP=$(date +%Y%m%d-%H%M%S)
-                  BACKUP_FILE="/backup/your-service-name-${TIMESTAMP}.sql.gz"
-                  pg_dump -h "${DB_HOST}" -U "${DB_USER}" -d "${DB_NAME}" | gzip > "${BACKUP_FILE}.partial"
-                  mv "${BACKUP_FILE}.partial" "${BACKUP_FILE}"
-                  find /backup \( -name "*.sql.gz" -o -name "*.sql.gz.partial" \) -mtime +30 -delete
-              env:
-                - name: DB_HOST
-                  value: "your-service-name-postgresql"
-                - name: DB_USER
-                  valueFrom:
-                    secretKeyRef:
-                      name: your-service-name-db-credentials
-                      key: username
-                - name: DB_NAME
-                  valueFrom:
-                    secretKeyRef:
-                      name: your-service-name-db-credentials
-                      key: database
-                - name: PGPASSWORD
-                  valueFrom:
-                    secretKeyRef:
-                      name: your-service-name-db-credentials
-                      key: password
-              volumeMounts:
-                - name: backup-volume
-                  mountPath: /backup
-          volumes:
-            - name: backup-volume
-              persistentVolumeClaim:
-                claimName: your-service-name-pg-backup-pvc
-```
+([Infrastructure, Local cluster (kind)](./infrastructure.md#local-cluster-kind)). The job is [`pg-backup-cronjob.yaml`](../charts/your-service-name/templates/pg-backup-cronjob.yaml). It reads the
+database's credentials from files, as the StatefulSet does, and runs
+`pg_dump` as that user into a `.partial` file that it renames when the dump is whole.
 
 ### NetworkPolicy for Database
 

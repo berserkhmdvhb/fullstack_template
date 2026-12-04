@@ -240,7 +240,7 @@ Pydantic v2 models for **request validation** and **response serialization**:
 
 ```mermaid
 flowchart LR
-    Env["DATABASE_URL env var"] --> Resolve["URL Resolver"]
+    Env["DATABASE_URL or DB_HOST"] --> Resolve["URL Resolver"]
     Resolve -->|"set"| PG["postgresql+asyncpg://..."]
     Resolve -->|"unset"| SQLite["sqlite+aiosqlite:///..."]
     PG --> Engine["AsyncEngine"]
@@ -249,7 +249,7 @@ flowchart LR
 ```
 
 - **Primary**: PostgreSQL via `asyncpg` (async I/O)
-- **Fallback**: SQLite via `aiosqlite` (when `DATABASE_URL` is not set)
+- **Fallback**: SQLite via `aiosqlite` (when neither `DATABASE_URL` nor `DB_HOST` is set; see [Database](./database.md#connection-url))
 - **Session management**: Yield pattern with commit/rollback in `get_session()`, function-scoped so the commit lands before the response ([Session Management](./database.md#session-management))
 
 ### Models

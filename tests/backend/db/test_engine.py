@@ -174,3 +174,47 @@ class TestDatabaseLifecycle:
         assert engine_module._engine is None
         assert engine_module._session_factory is None
         assert engine_module._db_initialized is False
+
+
+class TestDatabaseUrlSourceLog:
+    """The startup log names which source the effective URL came from, never the URL itself."""
+
+    SECRET = "fake-pw-not-real"  # noqa: S105
+
+    @pytest.mark.parametrize(
+        ("env", "source"),
+        [
+            (
+                {
+                    "TEST_DATABASE_URL": "sqlite+aiosqlite:///t.db",
+                    "DATABASE_URL": "postgresql+asyncpg://u:{pw}@h/db",
+                },
+                "TEST_DATABASE_URL",
+            ),
+            ({"DATABASE_URL": "postgresql+asyncpg://u:{pw}@h/db"}, "DATABASE_URL"),
+            (
+                {"DB_HOST": "db.example.test", "DB_USER": "u", "DB_PASSWORD": "{pw}"},
+                "DB_HOST and the DB_* parts",
+            ),
+            ({}, "none (SQLite fallback)"),
+        ],
+    )
+    def test_one_line_names_the_source_only(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        caplog: pytest.LogCaptureFixture,
+        env: dict[str, str],
+        source: str,
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        for name in (*Settings.model_fields, "SECRETS_DIR"):
+            monkeypatch.delenv(name, raising=False)
+        for name, value in env.items():
+            monkeypatch.setenv(name, value.format(pw=self.SECRET))
+        with caplog.at_level("INFO", logger=engine_module.logger.name):
+            _resolve_database_url(Settings())
+        lines = [r.getMessage() for r in caplog.records if "Database URL source" in r.getMessage()]
+        assert lines == [f"Database URL source: {source}"]
+        assert self.SECRET not in caplog.text
+        assert "://" not in lines[0]

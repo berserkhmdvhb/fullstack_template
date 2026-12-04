@@ -22,8 +22,12 @@ tests:
     set:
       postgresql: {backup: {enabled: false}}
     asserts:
-      - notExists: {path: spec.template.spec.volumes}
-      - lengthEqual: {path: 'spec.template.spec.containers[0].volumeMounts', count: 1}
+      - notContains:
+          path: spec.template.spec.volumes
+          content: {name: backup, persistentVolumeClaim: {claimName: svc-your-service-name-pg-backup-pvc}}
+      - notContains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: backup, mountPath: /backup, readOnly: true}
   - it: the backup job is required to run on the PostgreSQL Pod's node (the volume is ReadWriteOnce)
     template: pg-backup-cronjob.yaml
     documentSelector: {path: kind, value: CronJob}

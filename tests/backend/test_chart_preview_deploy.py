@@ -100,8 +100,12 @@ def test_with_the_gateway_it_renders_and_takes_the_bootstraps_secrets(
     (backend,) = [
         d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"].endswith("-backend")
     ]
-    env_from = backend["spec"]["template"]["spec"]["containers"][0]["envFrom"]
-    assert {"secretRef": {"name": app}} in env_from
+    volumes = backend["spec"]["template"]["spec"]["volumes"]
+    assert {"name": "app-secret", "secret": {"secretName": app, "defaultMode": 0o440}} in volumes
     (pg,) = [d for d in docs if d["kind"] == "StatefulSet"]
-    env = {e["name"]: e for e in pg["spec"]["template"]["spec"]["containers"][0]["env"]}
-    assert env["POSTGRES_PASSWORD"]["valueFrom"]["secretKeyRef"]["name"] == db
+    (creds,) = [
+        v for v in pg["spec"]["template"]["spec"]["volumes"] if v["name"] == "db-credentials"
+    ]
+    assert {"name": db, "items": [{"key": "password", "path": "POSTGRES_PASSWORD"}]} in [
+        src["secret"] for src in creds["projected"]["sources"]
+    ]

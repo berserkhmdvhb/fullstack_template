@@ -131,5 +131,6 @@ class TestConsistency:
         match = re.search(r"^\s+env:\n(.*?)^\s+ports:", text, re.MULTILINE | re.DOTALL)
         assert match, "the backend container has no env: block; the pattern is stale"
         names = set(re.findall(r"- name: ([A-Z][A-Z0-9_]*)", match.group(1)))
-        assert "DATABASE_URL" in names
-        assert names <= set(Settings.model_fields)
+        assert "SECRETS_DIR" in names
+        # SECRETS_DIR says where settings come from; it is documented beside the table, not in it.
+        assert names - {"SECRETS_DIR"} <= set(Settings.model_fields)

@@ -386,19 +386,27 @@ property: {{ . | quote }}
   value: {{ .Values.config.DB_NAME | quote }}
 {{- end -}}
 
-{{/* DB_USER and DB_PASSWORD from the app Secret, whichever source holds it (chart.secretName). */}}
-{{- define "chart.dbSecretEnv" -}}
-{{- range $key := list "DB_USER" "DB_PASSWORD" }}
-- name: {{ $key }}
-  valueFrom:
-    secretKeyRef:
-      name: {{ include "chart.secretName" $ }}
-      key: {{ $key }}
-      {{- /* With IAM authentication the proxy supplies the password, so the key may be absent. */}}
-      {{- if and (eq $key "DB_PASSWORD") $.Values.cloudSqlProxy.enabled $.Values.cloudSqlProxy.autoIamAuthn }}
-      optional: true
-      {{- end }}
-{{- end }}
+{{/*
+   The app Secret (chart.secretName, whichever source holds it) as files: the backend and the
+   migration read their settings from this folder (SECRETS_DIR), so no secret sits in the
+   environment. The whole Secret is mounted, so a missing DB_PASSWORD (Cloud SQL IAM
+   authentication) is just no file. Only migrate and the backend mount it whole; wait-for-db gets DB_USER alone.
+*/}}
+{{- define "chart.appSecretsDir" -}}
+/run/secrets/app
+{{- end -}}
+
+{{- define "chart.appSecretVolume" -}}
+- name: app-secret
+  secret:
+    secretName: {{ include "chart.secretName" . }}
+    defaultMode: 0440
+{{- end -}}
+
+{{- define "chart.appSecretVolumeMount" -}}
+- name: app-secret
+  mountPath: {{ include "chart.appSecretsDir" . }}
+  readOnly: true
 {{- end -}}
 
 {{/*
@@ -417,6 +425,29 @@ key: password
 name: {{ include "chart.fullname" . }}-db-credentials
 key: password
 {{- end -}}
+{{- end -}}
+
+{{/*
+   The projected volume source of the database's credentials (`| nindent`), read-only by the Pod's
+   fsGroup: the one definition of where the user, database and password come from (db-credentials,
+   and chart.pgPasswordRef for the password). Takes a dict: ctx (the root context) and the file
+   names user, database and password. The StatefulSet names them POSTGRES_USER, POSTGRES_DB and
+   POSTGRES_PASSWORD; the two backup CronJobs name them username, database and password.
+*/}}
+{{- define "chart.pgClientSecretsVolume" -}}
+{{- $ref := include "chart.pgPasswordRef" .ctx | fromYaml -}}
+projected:
+  defaultMode: 0440   # read through the Pod's fsGroup
+  sources:
+    - secret:
+        name: {{ include "chart.fullname" .ctx }}-db-credentials
+        items:
+          - {key: username, path: {{ .user }}}
+          - {key: database, path: {{ .database }}}
+    - secret:
+        name: {{ $ref.name }}
+        items:
+          - {key: {{ $ref.key }}, path: {{ .password }}}
 {{- end -}}
 
 {{/*
@@ -494,11 +525,6 @@ key: password
           port: {{ . }}
 {{- end }}
 {{- end }}
-{{- end -}}
-
-{{/* Backend DB connection assembled from ConfigMap (host/port/name) + app Secret (user/pass). */}}
-{{- define "chart.databaseURL" -}}
-{{- printf "postgresql+asyncpg://$(DB_USER):$(DB_PASSWORD)@$(DB_HOST):$(DB_PORT)/$(DB_NAME)" -}}
 {{- end -}}
 
 {{/*

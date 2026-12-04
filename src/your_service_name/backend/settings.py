@@ -24,14 +24,21 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import os
 import re
 from typing import Annotated, Final, Literal
 from urllib.parse import parse_qs, urlsplit
 
 from limits import parse as parse_rate_limit
 from pydantic import Field, SecretStr, ValidationInfo, field_validator, model_validator
-from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
-from sqlalchemy.engine import make_url
+from pydantic_settings import (
+    BaseSettings,
+    NoDecode,
+    PydanticBaseSettingsSource,
+    SecretsSettingsSource,
+    SettingsConfigDict,
+)
+from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import ArgumentError
 
 from your_service_name.utils.versioning_api import (
@@ -127,6 +134,11 @@ _BLANK_IS_DEFAULT: Final[tuple[str, ...]] = (
     "LOG_LEVEL",
     "DATABASE_URL",
     "TEST_DATABASE_URL",
+    "DB_HOST",
+    "DB_PORT",
+    "DB_NAME",
+    "DB_USER",
+    "DB_PASSWORD",
     "DB_SSLMODE",
     "DB_SSLROOTCERT",
     "LOG_REQUESTS",
@@ -282,6 +294,32 @@ class Settings(BaseSettings):
         extra="ignore",
         hide_input_in_errors=True,
     )
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,  # noqa: ARG003 - SECRETS_DIR replaces it
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        """Add the ``SECRETS_DIR`` folder as the last source (the environment still wins)."""
+        secrets_dir = os.environ.get("SECRETS_DIR")
+        if not secrets_dir:
+            return (init_settings, env_settings, dotenv_settings)
+        if not os.path.isdir(secrets_dir):  # noqa: PTH112
+            msg = (
+                "SECRETS_DIR is set but is not a directory (nothing mounted there?); "
+                "unset it or mount the secrets folder"
+            )
+            raise ValueError(msg)
+        return (
+            init_settings,
+            env_settings,
+            dotenv_settings,
+            SecretsSettingsSource(settings_cls, secrets_dir=secrets_dir),
+        )
 
     # --- General --------------------------------------------------------------
     ENV: str = Field(
@@ -609,6 +647,22 @@ class Settings(BaseSettings):
             "production": "Refused when set: it is test-only and would take precedence."
         },
     )
+    DB_HOST: str | None = Field(
+        default=None,
+        description="Database host. When set and neither TEST_DATABASE_URL nor DATABASE_URL is, "
+        "the URL is built as `postgresql+asyncpg` from DB_HOST, DB_PORT, DB_NAME, DB_USER and "
+        "DB_PASSWORD (escaped, so any password works).",
+    )
+    DB_PORT: int | None = Field(
+        default=None, ge=1, le=65535, description="Database port, for DB_HOST."
+    )
+    DB_NAME: str | None = Field(default=None, description="Database name, for DB_HOST.")
+    DB_USER: str | None = Field(default=None, description="Database user, for DB_HOST.")
+    DB_PASSWORD: SecretStr | None = Field(
+        default=None,
+        description="Database password, for DB_HOST; unset builds a URL without one (Cloud SQL "
+        "IAM authentication).",
+    )
     SQLITE_PATH: str = Field(
         default=DEFAULT_SQLITE_REL_PATH,
         description="SQLite fallback file, relative to the project root.",
@@ -715,11 +769,42 @@ class Settings(BaseSettings):
 
     @property
     def database_url(self) -> str | None:
-        """The URL the engine and the migrations use: TEST_DATABASE_URL, else DATABASE_URL."""
-        for secret in (self.TEST_DATABASE_URL, self.DATABASE_URL):
-            if secret is not None and secret.get_secret_value():
-                return secret.get_secret_value()
-        return None
+        """The URL the engine and the migrations use.
+
+        TEST_DATABASE_URL, else DATABASE_URL, else the one built from DB_HOST and the other
+        parts, else ``None`` (the SQLite fallback).
+        """
+        if self.TEST_DATABASE_URL is not None and self.TEST_DATABASE_URL.get_secret_value():
+            return self.TEST_DATABASE_URL.get_secret_value()
+        return self._configured_database_url
+
+    @property
+    def database_url_source(self) -> str:
+        """The name (never the value) of what ``database_url`` comes from, for the startup log."""
+        if self.TEST_DATABASE_URL is not None and self.TEST_DATABASE_URL.get_secret_value():
+            return "TEST_DATABASE_URL"
+        if self.DATABASE_URL is not None and self.DATABASE_URL.get_secret_value():
+            return "DATABASE_URL"
+        if self.DB_HOST:
+            return "DB_HOST and the DB_* parts"
+        return "none (SQLite fallback)"
+
+    @property
+    def _configured_database_url(self) -> str | None:
+        """What production runs on: DATABASE_URL, else the parts (never TEST_DATABASE_URL)."""
+        if self.DATABASE_URL is not None and self.DATABASE_URL.get_secret_value():
+            return self.DATABASE_URL.get_secret_value()
+        if not self.DB_HOST:
+            return None
+        password = self.DB_PASSWORD.get_secret_value() if self.DB_PASSWORD is not None else ""
+        return URL.create(
+            "postgresql+asyncpg",
+            username=self.DB_USER or None,
+            password=password or None,
+            host=self.DB_HOST,
+            port=self.DB_PORT,
+            database=self.DB_NAME or None,
+        ).render_as_string(hide_password=False)
 
     # --- Validators: parsing --------------------------------------------------
 
@@ -982,18 +1067,18 @@ class Settings(BaseSettings):
         """The database checks for ENV production; the migration runner runs these alone."""
         problems: list[str] = []
 
-        url = self.DATABASE_URL.get_secret_value() if self.DATABASE_URL is not None else ""
+        url = self._configured_database_url or ""
         if not url.strip() or url.strip().lower().startswith("sqlite"):
             problems.append(
                 "DATABASE_URL: SQLite (or no database) is refused in production; set DATABASE_URL "
-                "to a PostgreSQL URL"
+                "to a PostgreSQL URL (or DB_HOST with DB_NAME, DB_USER and DB_PASSWORD)"
             )
         if self.DB_SSLMODE in ("disable", "require") and not _is_loopback_database(url):
             problems.append(
                 f"DB_SSLMODE={self.DB_SSLMODE} sends database traffic unverified; set "
                 "verify-full (or verify-ca) with DB_SSLROOTCERT, or name a loopback or unix-socket "
-                "host explicitly in DATABASE_URL (a Cloud SQL Auth Proxy sidecar); a URL with no "
-                "host is refused because PGHOST or a default would decide"
+                "host explicitly in DATABASE_URL or DB_HOST (a Cloud SQL Auth Proxy sidecar); a "
+                "URL with no host is refused because PGHOST or a default would decide"
             )
         if self.TEST_DATABASE_URL is not None:
             problems.append(

@@ -27,7 +27,7 @@ Common issues and solutions for local development, Kubernetes, Docker, and CI/CD
 | Cause | Solution |
 |-------|----------|
 | Missing dependencies | `make develop` (uv sync --locked) |
-| Database not available | Check `DATABASE_URL`; SQLite fallback works without PostgreSQL |
+| Database not available | Check `DATABASE_URL` (or `DB_HOST`); SQLite fallback works without PostgreSQL |
 | Port already in use | Change `BACKEND_PORT` in `.env` |
 | Migration failure | Run `python -m your_service_name.backend.db.run_migrations` (or `alembic upgrade head`) manually |
 
@@ -147,7 +147,7 @@ curl -fsS -X POST "http://127.0.0.1:${BACKEND_PORT}/api/v1/items" \
 | Cause | Solution |
 |-------|----------|
 | Missing ConfigMap/Secret | Check `kubectl describe pod` for events |
-| Database connection failure | Verify `DATABASE_URL` and secret exists |
+| Database connection failure | Verify the app Secret exists and has `DB_USER` and `DB_PASSWORD` (the backend reads them as files under `SECRETS_DIR`) |
 | Image pull error | Check image tag and registry credentials |
 | Resource limits exceeded | Raise the requests/limits in `values.<env>.yaml` |
 | Liveness probe failure | Check probe configuration and endpoint |

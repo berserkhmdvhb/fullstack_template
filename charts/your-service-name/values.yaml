@@ -235,9 +235,9 @@ config:
   LOG_REQUESTS: "true"
   RATE_LIMIT_DEFAULT: 100/minute
   # RATE_LIMIT_STORAGE is deliberately not a config value: a Redis URL can hold a password, so it
-  # comes from the app Secret (secrets.existingSecret holds a RATE_LIMIT_STORAGE key, read through
-  # the backend's envFrom). Unset means memory:// (a counter per replica). Putting it here is
-  # refused. Allow the Redis egress with backend.networkPolicy.extraEgress (port 6379).
+  # comes from the app Secret (secrets.existingSecret holds a RATE_LIMIT_STORAGE key, read as a
+  # file of the mounted app Secret). Unset means memory:// (a counter per replica). Putting it
+  # here is refused. Allow the Redis egress with backend.networkPolicy.extraEgress (port 6379).
   # Client IP: set TRUSTED_PROXY_CIDRS to the cloudflared and gateway Pod ranges of YOUR cluster
   # (comma-separated CIDRs; Pod CIDRs are cluster-specific, so none is guessed here). Empty trusts
   # no forwarding header and the TCP peer is the client, so behind a proxy every client then shares
@@ -332,7 +332,7 @@ cloudSqlProxy:
     digest: "sha256:e0cbea7b63455c1635d354ef456696d019dd02a5db47bf1994e849823e71ae89"
   privateIp: false               # --private-ip: connect to the instance's private address
   # --auto-iam-authn: IAM database authentication. The proxy supplies the token as the password, so
-  # DB_PASSWORD may be absent from the app Secret (the Job reads it as an optional key).
+  # DB_PASSWORD may be absent from the app Secret (no file, so a URL without a password).
   autoIamAuthn: false
   runAsUser: 65532               # the image's non-root user
   # Where the proxy may connect (NetworkPolicy is IP-based): required when enabled. The proxy

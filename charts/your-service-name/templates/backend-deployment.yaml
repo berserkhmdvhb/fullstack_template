@@ -64,14 +64,12 @@ spec:
           envFrom:
             - configMapRef:
                 name: {{ include "chart.fullname" . }}-config
-            - secretRef:
-                name: {{ include "chart.secretName" . }}
-          # Assemble the Postgres URL from ConfigMap (host/port/name) + Secret
-          # (user/pass). Without it engine.py silently falls back to local SQLite
-          # and /health looks green while the DB tier is never exercised.
+          # The Secret is files under SECRETS_DIR, never env. The settings build the Postgres URL from
+          # DB_HOST/DB_PORT/DB_NAME (ConfigMap) and DB_USER/DB_PASSWORD (files). A SECRETS_DIR that is
+          # not mounted stops the backend instead of falling back to local SQLite.
           env:
-            - name: DATABASE_URL
-              value: {{ include "chart.databaseURL" . | quote }}
+            - name: SECRETS_DIR
+              value: {{ include "chart.appSecretsDir" . }}
             {{- include "chart.dbCaEnv" . | nindent 12 }}
             {{- with .Values.observability.tracing }}
             {{- if .enabled }}
@@ -138,6 +136,7 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            {{- include "chart.appSecretVolumeMount" . | nindent 12 }}
             {{- include "chart.dbCaVolumeMount" . | nindent 12 }}
           securityContext:
             allowPrivilegeEscalation: false
@@ -149,6 +148,7 @@ spec:
           emptyDir:
             medium: Memory
             sizeLimit: 128Mi
+        {{- include "chart.appSecretVolume" . | nindent 8 }}
         {{- include "chart.dbCaVolume" . | nindent 8 }}
       terminationGracePeriodSeconds: {{ include "chart.backendTerminationGrace" . }}
       topologySpreadConstraints:
