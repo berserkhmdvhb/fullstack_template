@@ -5,7 +5,7 @@
 
    CREATEDB perms (cross-cutting finding): this runs CREATE DATABASE as the app DB
    user. That user is POSTGRES_USER of the in-cluster StatefulSet, and the official
-   postgres image runs `initdb --username="$POSTGRES_USER"` — i.e. the app user IS
+   postgres image runs `initdb` with the user from POSTGRES_USER_FILE — i.e. the app user IS
    the cluster superuser, so it has CREATEDB unconditionally. This CronJob only
    renders for the in-cluster DB (postgresql.enabled), never the external prod DB,
    so the scratch-DB restore always has permission.
@@ -78,7 +78,7 @@ spec:
               image: {{ include "chart.image" (dict "image" .Values.postgresql.clientImage) }}
               # The script (files/pg-backup-verify.sh) comes from the ConfigMap, read-only. The snippet
               # first reads the credentials from their files and exports DB_USER, DB_NAME and PGPASSFILE.
-              command: [/bin/sh, -c, ". /pg-lib/db-credentials.sh && exec /bin/sh /scripts/pg-backup-verify.sh"]
+              command: [/bin/sh, -c, ". /pg-lib/db-credentials.sh || exit 1; exec /bin/sh /scripts/pg-backup-verify.sh"]
               env:
                 - name: VERIFY_STALE_AFTER_SECONDS
                   value: {{ $staleAfter | quote }}

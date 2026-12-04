@@ -8,12 +8,27 @@
 #                     named by DB_PASSWORD_FILE. The password never goes through argv or the environment.
 # Why a file of our own: a Secret volume is group-readable (fsGroup), and libpq ignores a password
 # file with group or world access. In the entry, `\` and `:` are escaped.
+# Fails (return 1, so the caller must write `. file || exit 1`: errexit is ignored on the left of `||`)
+# with a message naming the variable and the file, never its content: a missing variable, an unreadable
+# or empty file (an empty password is refused here, not left to fail later as a login error), an
+# unwritable PGPASSFILE.
 # -----------------------------------------------------------------------------
-: "${DB_USER_FILE:?DB_USER_FILE is required}"
-: "${DB_NAME_FILE:?DB_NAME_FILE is required}"
-: "${DB_PASSWORD_FILE:?DB_PASSWORD_FILE is required}"
-DB_USER=$(cat "$DB_USER_FILE")
-DB_NAME=$(cat "$DB_NAME_FILE")
+
+# read_cred NAME FILE: prints the file's content, or says why it cannot.
+read_cred() {
+  [ -r "$2" ] || { echo "db-credentials: cannot read $1 ($2)" >&2; return 1; }
+  _cred=$(cat "$2") || { echo "db-credentials: cannot read $1 ($2)" >&2; return 1; }
+  [ -n "$_cred" ] || { echo "db-credentials: $1 ($2) is empty" >&2; return 1; }
+  printf '%s' "$_cred"
+}
+
+for _v in DB_USER_FILE DB_NAME_FILE DB_PASSWORD_FILE; do
+  eval "[ -n \"\${$_v:-}\" ]" || { echo "db-credentials: $_v is not set" >&2; return 1; }
+done
+DB_USER=$(read_cred DB_USER_FILE "$DB_USER_FILE") || return 1
+DB_NAME=$(read_cred DB_NAME_FILE "$DB_NAME_FILE") || return 1
+read_cred DB_PASSWORD_FILE "$DB_PASSWORD_FILE" > /dev/null || return 1
 PGPASSFILE="${PGPASSFILE:-/tmp/.pgpass}"
-(umask 077 && { printf '*:*:*:*:'; sed 's/[\\:]/\\&/g' "$DB_PASSWORD_FILE"; } > "$PGPASSFILE")
+(umask 077 && { printf '*:*:*:*:' && sed 's/[\\:]/\\&/g' "$DB_PASSWORD_FILE"; } > "$PGPASSFILE") ||
+  { echo "db-credentials: cannot write the password file $PGPASSFILE" >&2; return 1; }
 export DB_USER DB_NAME PGPASSFILE

@@ -225,11 +225,11 @@ kubectl -n <db-ns> exec <fullname>-postgresql-0 -- sh -c \
 
 # 4. Set the current database aside and create an empty one
 kubectl -n <db-ns> exec <fullname>-postgresql-0 -- sh -c \
-  'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres -c "ALTER DATABASE \"$POSTGRES_DB\" RENAME TO \"${POSTGRES_DB}_pre_restore\";" && createdb -U "$POSTGRES_USER" "$POSTGRES_DB"'
+  'u=$(cat /run/secrets/postgres/POSTGRES_USER) && d=$(cat /run/secrets/postgres/POSTGRES_DB) && psql -v ON_ERROR_STOP=1 -U "$u" -d postgres -c "ALTER DATABASE \"$d\" RENAME TO \"${d}_pre_restore\";" && createdb -U "$u" "$d"'
 
 # 5. Restore the dump into it (step 3 proved the gzip, so the pipe cannot hide a gunzip error)
 kubectl -n <db-ns> exec <fullname>-postgresql-0 -- sh -c \
-  'gunzip -c /backup/<name>-<timestamp>.sql.gz | psql -v ON_ERROR_STOP=1 -q -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+  'u=$(cat /run/secrets/postgres/POSTGRES_USER) && d=$(cat /run/secrets/postgres/POSTGRES_DB) && gunzip -c /backup/<name>-<timestamp>.sql.gz | psql -v ON_ERROR_STOP=1 -q -U "$u" -d "$d"'
 ```
 
 6. Start the application: `kubectl -n <app-ns> scale deployment/<fullname>-backend --replicas=<n>`, with `<n>` the
@@ -243,7 +243,8 @@ kubectl -n <db-ns> exec <fullname>-postgresql-0 -- sh -c \
    ([PostgreSQL Backup](./operations-runbook.md#postgresql-backup)):
 
    ```bash
-   kubectl -n <db-ns> exec <fullname>-postgresql-0 -- sh -c 'dropdb -U "$POSTGRES_USER" "${POSTGRES_DB}_pre_restore"'
+   kubectl -n <db-ns> exec <fullname>-postgresql-0 -- sh -c \
+     'u=$(cat /run/secrets/postgres/POSTGRES_USER) && d=$(cat /run/secrets/postgres/POSTGRES_DB) && dropdb -U "$u" "${d}_pre_restore"'
    for c in pg-backup pg-backup-verify; do
      kubectl -n <db-ns> patch cronjob <fullname>-$c -p '{"spec":{"suspend":false}}'
    done
@@ -254,7 +255,7 @@ database back, then scale it to `<n>` and resume the CronJobs as in step 8.
 
 ```bash
 kubectl -n <db-ns> exec <fullname>-postgresql-0 -- sh -c \
-  'dropdb -U "$POSTGRES_USER" --force "$POSTGRES_DB" && psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres -c "ALTER DATABASE \"${POSTGRES_DB}_pre_restore\" RENAME TO \"$POSTGRES_DB\";"'
+  'u=$(cat /run/secrets/postgres/POSTGRES_USER) && d=$(cat /run/secrets/postgres/POSTGRES_DB) && dropdb -U "$u" --force "$d" && psql -v ON_ERROR_STOP=1 -U "$u" -d postgres -c "ALTER DATABASE \"${d}_pre_restore\" RENAME TO \"$d\";"'
 ```
 
 ## Drills

@@ -492,53 +492,9 @@ class InMemoryEchoRepository:
 
 ### Option 1: In-Cluster StatefulSet (Dev/Testing)
 
-For development and testing, use the included PostgreSQL StatefulSet:
-
-```yaml
-# now in the Helm chart: charts/your-service-name/templates/postgresql-statefulset.yaml (in-cluster DB, dev/testing only; k8s/ tree removed)
-apiVersion: apps/v1
-kind: StatefulSet
-metadata:
-  name: your-service-name-postgresql
-  namespace: your-service-name-db
-spec:
-  replicas: 1
-  selector:
-    matchLabels:
-      app.kubernetes.io/name: your-service-name-postgresql
-  template:
-    spec:
-      containers:
-        - name: postgresql
-          image: postgres:16-alpine
-          env:
-            - name: POSTGRES_USER
-              valueFrom:
-                secretKeyRef:
-                  name: your-service-name-db-credentials
-                  key: username
-            - name: POSTGRES_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: your-service-name-db-credentials
-                  key: password
-            - name: POSTGRES_DB
-              valueFrom:
-                secretKeyRef:
-                  name: your-service-name-db-credentials
-                  key: database
-          volumeMounts:
-            - name: postgresql-storage
-              mountPath: /var/lib/postgresql/data
-  volumeClaimTemplates:
-    - metadata:
-        name: postgresql-storage
-      spec:
-        accessModes: ["ReadWriteOnce"]
-        resources:
-          requests:
-            storage: 10Gi
-```
+For development and testing, use the included PostgreSQL StatefulSet. It is [`postgresql-statefulset.yaml`](../charts/your-service-name/templates/postgresql-statefulset.yaml). It reads
+the database's credentials from files (`POSTGRES_USER_FILE`, `POSTGRES_PASSWORD_FILE`, `POSTGRES_DB_FILE`), not from
+environment variables.
 
 **Pros**: Simple, self-contained, no external dependencies  
 **Cons**: Not suitable for production, no high availability, manual backup required
@@ -653,59 +609,9 @@ kubectl -n <ns>-db delete job backup-check
 A `Permission denied` on `/backup/...` in that log means the volume's group is not writable.
 
 The kind job runs one backup and its verification on every pull request
-([Infrastructure, Local cluster (kind)](./infrastructure.md#local-cluster-kind)). The core of the job:
-
-```yaml
-# now in the Helm chart: charts/your-service-name/templates/pg-backup-cronjob.yaml
-apiVersion: batch/v1
-kind: CronJob
-metadata:
-  name: your-service-name-pg-backup
-  namespace: your-service-name-db
-spec:
-  schedule: "0 2 * * *"   # Daily at 2 AM UTC
-  jobTemplate:
-    spec:
-      template:
-        spec:
-          containers:
-            - name: pg-backup
-              image: postgres:16-alpine
-              command:
-                - /bin/sh
-                - -c
-                - |
-                  TIMESTAMP=$(date +%Y%m%d-%H%M%S)
-                  BACKUP_FILE="/backup/your-service-name-${TIMESTAMP}.sql.gz"
-                  pg_dump -h "${DB_HOST}" -U "${DB_USER}" -d "${DB_NAME}" | gzip > "${BACKUP_FILE}.partial"
-                  mv "${BACKUP_FILE}.partial" "${BACKUP_FILE}"
-                  find /backup \( -name "*.sql.gz" -o -name "*.sql.gz.partial" \) -mtime +30 -delete
-              env:
-                - name: DB_HOST
-                  value: "your-service-name-postgresql"
-                - name: DB_USER
-                  valueFrom:
-                    secretKeyRef:
-                      name: your-service-name-db-credentials
-                      key: username
-                - name: DB_NAME
-                  valueFrom:
-                    secretKeyRef:
-                      name: your-service-name-db-credentials
-                      key: database
-                - name: PGPASSWORD
-                  valueFrom:
-                    secretKeyRef:
-                      name: your-service-name-db-credentials
-                      key: password
-              volumeMounts:
-                - name: backup-volume
-                  mountPath: /backup
-          volumes:
-            - name: backup-volume
-              persistentVolumeClaim:
-                claimName: your-service-name-pg-backup-pvc
-```
+([Infrastructure, Local cluster (kind)](./infrastructure.md#local-cluster-kind)). The job is [`pg-backup-cronjob.yaml`](../charts/your-service-name/templates/pg-backup-cronjob.yaml). It reads the
+database's credentials from files, as the StatefulSet does, and runs
+`pg_dump` as that user into a `.partial` file that it renames when the dump is whole.
 
 ### NetworkPolicy for Database
 

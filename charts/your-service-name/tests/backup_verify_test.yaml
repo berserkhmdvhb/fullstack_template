@@ -22,7 +22,7 @@ tests:
     asserts:
       - equal:
           path: 'spec.jobTemplate.spec.template.spec.containers[0].command'
-          value: [/bin/sh, -c, ". /pg-lib/db-credentials.sh && exec /bin/sh /scripts/pg-backup-verify.sh"]
+          value: [/bin/sh, -c, ". /pg-lib/db-credentials.sh || exit 1; exec /bin/sh /scripts/pg-backup-verify.sh"]
       - contains:
           path: 'spec.jobTemplate.spec.template.spec.containers[0].volumeMounts'
           content: {name: verify-script, mountPath: /scripts, readOnly: true}
