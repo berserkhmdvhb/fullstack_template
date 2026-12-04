@@ -625,6 +625,50 @@ _results() { jq '[.runs[].results[]] | length' "$SEC_OUTPUT_DIR/iac/iac.sarif"; 
   grep -qF "tools/bin/helm template $(cd "$root" && pwd -P)/charts/my-app --output-dir " "$HELM_ARGV"
 }
 
+@test "Helm: a chart's ci/scan-iac.yaml is passed as -f (after the output directory), only when it is a regular file" {
+  SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
+  _stub_checkov 0
+  root="$(_repo)"
+  _stub_helm "$BATS_TEST_TMPDIR/bin"
+  cd "$root"
+  # absent: no -f
+  run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
+  [ "$status" -eq 0 ]
+  ! grep -qF -- " -f " "$HELM_ARGV"
+  # a regular file: -f with its absolute path
+  : > "$HELM_ARGV"
+  mkdir -p "$root/charts/my-app/ci"
+  printf '%s\n' "images: {}" > "$root/charts/my-app/ci/scan-iac.yaml"
+  run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
+  [ "$status" -eq 0 ]
+  grep -qE -- " --output-dir [^ ]+ -f $(cd "$root" && pwd -P)/charts/my-app/ci/scan-iac.yaml\$" "$HELM_ARGV"
+}
+
+@test "Helm: a symlinked ci/scan-iac.yaml (or ci folder) is ignored with a warning, never passed to helm" {
+  SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
+  _stub_checkov 0
+  root="$(_repo)"
+  _stub_helm "$BATS_TEST_TMPDIR/bin"
+  printf '%s\n' "images: {}" > "$BATS_TEST_TMPDIR/elsewhere.yaml"
+  mkdir -p "$root/charts/my-app/ci"
+  ln -s "$BATS_TEST_TMPDIR/elsewhere.yaml" "$root/charts/my-app/ci/scan-iac.yaml"
+  cd "$root"
+  run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
+  [ "$status" -eq 0 ]
+  [ "$(_status)" = "GREEN" ]
+  [[ "$output" == *"scan-iac.yaml is a symbolic link"* ]]
+  ! grep -qF -- " -f " "$HELM_ARGV"
+  rm -rf "$root/charts/my-app/ci"
+  mkdir -p "$BATS_TEST_TMPDIR/elsewhere-ci"
+  cp "$BATS_TEST_TMPDIR/elsewhere.yaml" "$BATS_TEST_TMPDIR/elsewhere-ci/scan-iac.yaml"
+  ln -s "$BATS_TEST_TMPDIR/elsewhere-ci" "$root/charts/my-app/ci"
+  : > "$HELM_ARGV"
+  run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"scan-iac.yaml is a symbolic link"* ]]
+  ! grep -qF -- " -f " "$HELM_ARGV"
+}
+
 @test "a .tools/bin/helm inside the scanned tree is never executed" {
   SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
   _stub_checkov 0

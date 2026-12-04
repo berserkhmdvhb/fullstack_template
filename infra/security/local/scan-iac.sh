@@ -278,7 +278,7 @@ for _f in .checkov.yaml .checkov.yml; do [ ! -e "$ROOT/$_f" ] || ck_config="$_f"
 
 # ---------- Render the charts ------------------------------------------------
 # With the pinned Helm of the wrapper's own repository (never one from the scanned tree), else
-# the one on PATH; default values, no download. Helm's exit code decides, not what it
+# the one on PATH; the chart's default values plus its ci/scan-iac.yaml when it has one, no download. Helm's exit code decides, not what it
 # prints. One numbered directory per chart. The repository scan then leaves out the
 # templates/ folder of every chart that rendered and of its subcharts (raw templates are no
 # manifests; a committed subchart is reported through its rendered files, see the merge).
@@ -294,7 +294,15 @@ if [ -n "$helm_bin" ]; then
   for _i in "${!charts[@]}"; do
     _c="${charts[$_i]}"
     mkdir -p "$tmp/render/$_i"
-    if "$helm_bin" template "$ROOT/${_c%/}" --output-dir "$tmp/render/$_i" >/dev/null; then
+    # The chart's own scan values (ci/scan-iac.yaml), when it has them: a deploy renders by
+    # digest and the default values have none. A symbolic link is never followed.
+    _vals=(); _sv="$ROOT/${_c%/}/ci/scan-iac.yaml"
+    if [[ -L "$_sv" || -L "${_sv%/*}" ]]; then
+      warn "checkov: ${_sv#"$ROOT"/} is a symbolic link: not used to render ${_c%/}"
+    elif [[ -f "$_sv" ]]; then
+      _vals=(-f "$_sv")
+    fi
+    if "$helm_bin" template "$ROOT/${_c%/}" --output-dir "$tmp/render/$_i" ${_vals[@]+"${_vals[@]}"} >/dev/null; then
       tpl_skips+=(--skip-path "${tpl_res[$_i]}")
     else
       helm_state="render-failed"

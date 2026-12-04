@@ -274,6 +274,24 @@ tests:
       - equal: {path: 'spec.template.spec.containers[0].image', value: "reg.svc.test/app/frontend@sha256:2222222222222222222222222222222222222222222222222222222222222222"}
         template: frontend-deployment.yaml
 
+  - it: ci/scan-iac.yaml (the IaC scan's values) puts every workload image on a digest
+    templates: [backend-deployment.yaml, frontend-deployment.yaml, migration-job.yaml, postgresql-statefulset.yaml, pg-backup-cronjob.yaml]
+    values: [../ci/scan-iac.yaml]
+    asserts:
+      - matchRegex: {path: 'spec.template.spec.containers[0].image', pattern: '@sha256:0000000000000000000000000000000000000000000000000000000000000000$'}
+        template: backend-deployment.yaml
+      - matchRegex: {path: 'spec.template.spec.containers[0].image', pattern: '@sha256:0000000000000000000000000000000000000000000000000000000000000000$'}
+        template: frontend-deployment.yaml
+      - matchRegex: {path: 'spec.template.spec.containers[0].image', pattern: '@sha256:0000000000000000000000000000000000000000000000000000000000000000$'}
+        template: migration-job.yaml
+      - matchRegex: {path: 'spec.template.spec.initContainers[0].image', pattern: '@sha256:0000000000000000000000000000000000000000000000000000000000000000$'}
+        template: migration-job.yaml
+      - matchRegex: {path: 'spec.template.spec.containers[0].image', pattern: '@sha256:0000000000000000000000000000000000000000000000000000000000000000$'}
+        template: postgresql-statefulset.yaml
+      - matchRegex: {path: 'spec.jobTemplate.spec.template.spec.containers[0].image', pattern: '@sha256:0000000000000000000000000000000000000000000000000000000000000000$'}
+        template: pg-backup-cronjob.yaml
+        documentIndex: 0
+
   - it: global.imagePullSecrets reaches every app Pod
     templates: [backend-deployment.yaml, frontend-deployment.yaml, migration-job.yaml]
     set: {global: {imagePullSecrets: [registry-credentials]}}
