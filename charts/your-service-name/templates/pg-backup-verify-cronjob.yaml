@@ -57,6 +57,8 @@ spec:
 {{- include "chart.labels" . | nindent 12 }}
             app.kubernetes.io/component: backup-verification
         spec:
+          # These Pods never call the Kubernetes API.
+          automountServiceAccountToken: false
           restartPolicy: OnFailure
           terminationGracePeriodSeconds: {{ $grace }}
           securityContext:
@@ -106,6 +108,8 @@ spec:
               volumeMounts:
                 - name: backup-volume
                   mountPath: /backup
+                - name: tmp
+                  mountPath: /tmp
                 - name: verify-script
                   mountPath: /scripts
                   readOnly: true
@@ -113,12 +117,17 @@ spec:
 {{- include "chart.resources" .Values.resources.pgBackup | nindent 16 }}
               securityContext:
                 allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true   # writable paths are /backup and the /tmp emptyDir
                 capabilities:
                   drop: ["ALL"]
           volumes:
             - name: backup-volume
               persistentVolumeClaim:
                 claimName: {{ include "chart.fullname" . }}-pg-backup-pvc
+            - name: tmp
+              emptyDir:
+                medium: Memory
+                sizeLimit: 128Mi
             - name: verify-script
               configMap:
                 name: {{ include "chart.fullname" . }}-pg-backup-verify

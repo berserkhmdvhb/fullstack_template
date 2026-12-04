@@ -81,10 +81,14 @@ spec:
                   name: {{ include "chart.secretName" . }}
                   key: DB_USER
             {{- include "chart.dbEnv" . | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
           resources:
 {{- include "chart.resources" .Values.resources.waitForDb | nindent 12 }}
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true   # the only writable path is the /tmp emptyDir
             capabilities:
               drop: ["ALL"]
       containers:
@@ -119,17 +123,20 @@ spec:
             {{- end }}
             {{- end }}
             {{- end }}
-          {{- with include "chart.dbCaVolumeMount" . }}
           volumeMounts:
-            {{- . | nindent 12 }}
-          {{- end }}
+            - name: tmp
+              mountPath: /tmp
+            {{- include "chart.dbCaVolumeMount" . | nindent 12 }}
           resources:
 {{- include "chart.resources" .Values.resources.migration | nindent 12 }}
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true   # the only writable path is the /tmp emptyDir
             capabilities:
               drop: ["ALL"]
-      {{- with include "chart.dbCaVolume" . }}
       volumes:
-        {{- . | nindent 8 }}
-      {{- end }}
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 128Mi
+        {{- include "chart.dbCaVolume" . | nindent 8 }}
