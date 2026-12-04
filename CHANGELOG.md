@@ -9,6 +9,10 @@ All notable changes to this project, following [Keep a Changelog](https://keepac
 <!-- Future changes accumulate here. When cutting a release, rename this heading to the
      version + date and open a fresh [Unreleased] above it (see wiki/releasing.md). -->
 
+### Changed
+
+- **jq is now a pinned tool, and every CI job that runs jq installs it.** jq releases differ in the syntax they accept: a filter that jq 1.8.1 ran failed in the CI runner's jq 1.7.1. `scripts/tools.sh install jq` installs jq 1.8.1 (checksummed in `mise.lock`, kept current by `make pins-refresh` and Renovate), and each workflow job that runs jq, in a step or through a repository script, installs it and puts `.tools/bin` first on `PATH` before its first call. `tests/scripts/jq-pin.bats` fails in CI when the jq on `PATH` is not the pinned one (it skips elsewhere, so a local run is not blocked), and a workflow test fails when a job runs jq without the install. To run the scripts and bats suites locally with the same jq, run `scripts/tools.sh install jq` and put `.tools/bin` first on `PATH`.
+
 ## [4.1.1] — 2026-12-04
 
 ### Upgrading

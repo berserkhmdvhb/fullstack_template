@@ -318,7 +318,7 @@ Pull requests and tags restore caches and never save them, so a pull request can
 | What | Where |
 |---|---|
 | Third-party actions | the `uses:` line, a full 40-character SHA with a `# vX.Y.Z` comment (Renovate keeps them current) |
-| Dev tools (shellcheck, bats, yq, actionlint, zizmor, lychee, helm, kubectl, node, uv, ...) | `mise.toml` and `mise.lock` (a sha256 per platform), installed by `scripts/tools.sh`; [how](./getting-started.md#the-developer-toolchain). mise itself, Python and the data rows: `tools/pins.tsv` |
+| Dev tools (shellcheck, bats, yq, jq, actionlint, zizmor, lychee, helm, kubectl, node, uv, ...) | `mise.toml` and `mise.lock` (a sha256 per platform), installed by `scripts/tools.sh`; [how](./getting-started.md#the-developer-toolchain). mise itself, Python and the data rows: `tools/pins.tsv` |
 | Python tools (pip-audit, yamllint, ...) | `tools/requirements/*.txt`, hash-pinned; `pyyaml.txt` is the PyYAML of the jobs with no setup-python (the container matrix helper, the hardening lint, the chart and preview jobs), installed into a venv and called by full path |
 | Security tools (syft, grype, grant, osv-scanner, kubescape, ...) | `infra/security/config.yaml`, installed by `infra/security/tools-install.sh` |
 | The ZAP image | `infra/security/config.yaml` (`dast.zap_image`), by tag and digest |
@@ -326,6 +326,8 @@ Pull requests and tags restore caches and never save them, so a pull request can
 | Licence allowlist | `infra/security/grant.yaml` |
 
 `infra/security/check-ci-hardening.sh` (run by the `workflows` job) fails when a workflow regresses on these rules.
+
+jq is pinned like the other dev tools because jq releases differ in the syntax they accept: a filter that one release runs can be a syntax error in another. Every job that runs jq, directly or through a repository script, installs it with `scripts/tools.sh install jq` and puts `.tools/bin` first on `PATH`, and `tests/scripts/jq-pin.bats` fails in CI when the jq on `PATH` is not the pinned one.
 
 ---
 
