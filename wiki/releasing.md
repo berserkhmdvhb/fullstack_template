@@ -198,6 +198,8 @@ release-please writes the draft's notes from the commit titles, and `release-ass
 
 ### Deploys and their switches
 
+- **Turn deploys on for a release that needs one.** A release deploys dev and qa when it changes the app's code, the chart or its values, a database migration, the deploy workflow or its scripts, or fixes a security finding in the running images. A release of CI, docs or tests only does not need one. Production still waits for its reviewer.
+- **Set `DEPLOY_ENABLED` before you merge the release, and unset it after.** A run reads it when it starts, so a change made once the run exists does not reach that run.
 - **Switch deploys off before the merge.** A run that exists did not pick up a later change in one observed case, so changing it stops nothing you can count on. To stop a run, cancel it ([Platform Setup](./platform-setup.md#switching-deploys-off)).
 - **A final-release `v*` tag with deploys on reaches the production job.** (An immutable tag with no pre-release suffix; a pre-release tag does not, and production starts only after dev, and qa if it runs, succeeded.) It waits for the `production` environment's reviewer, whatever `DEPLOY_ENVS` says: that list can only drop `qa`. If you do not want production, reject the deployment there. The run then ends as failed, although the release files (images, signatures, assets) are complete.
 - **Run one `deploy-ops` operation at a time** for an environment ([CI/CD](./ci-cd.md#one-operation-at-a-time)).
