@@ -1384,7 +1384,7 @@ openssl rand -hex 24 | tr -d '\n' | new_secret "${SERVICE_NAME}-production-stats
 
 **To change `stats-pass`,** add a version the same way (`openssl rand -hex 24 | tr -d '\n' | gcloud secrets versions add <name> --data-file=-`); the operator picks it up within the `refreshInterval` (1 hour), and the Pods read it when they next start.
 
-**To change `db-password`, change the database first.** The in-cluster PostgreSQL takes `POSTGRES_PASSWORD` only when it creates an empty volume, and nothing in the chart runs `ALTER ROLE`; a managed database keeps its user's password until you change it. A new version alone leaves the database on the old password: the running Pods keep working until they restart, then every new Pod, the migration Job of the next deploy and (dev and qa) the backup jobs fail to log in. In this order.
+**To change `db-password`, change the database first.** The in-cluster PostgreSQL takes its password (`POSTGRES_PASSWORD_FILE`) only when it creates an empty volume, and nothing in the chart runs `ALTER ROLE`; a managed database keeps its user's password until you change it. A new version alone leaves the database on the old password: the running Pods keep working until they restart, then every new Pod, the migration Job of the next deploy and (dev and qa) the backup jobs fail to log in. In this order.
 
 1. The database. Set `env` to `dev` or `qa` (production: see the note after the block). `psql` prompts for the new password twice, never on a command line. The Pod is found by the StatefulSet's labels (release `SERVICE_NAME`, as the deploy names it), not by a guessed name: the chart's fullname is the release, or `<release>-<chart>` when the release name does not contain the chart's.
 
