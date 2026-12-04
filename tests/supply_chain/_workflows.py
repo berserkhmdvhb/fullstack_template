@@ -13,6 +13,12 @@ if TYPE_CHECKING:
     import pytest
 
 REPO = Path(__file__).resolve().parent.parent.parent
+# The `if:` of ci.yml's jobs behind no other job: a pull request merged into the default branch.
+MERGED_PR_GUARD = (
+    "!(github.event_name == 'pull_request' && github.event.pull_request.merged"
+    " && github.event.pull_request.base.ref == github.event.repository.default_branch)"
+)
+MERGED_PR_IF = "${{ " + MERGED_PR_GUARD + " }}"
 WORKFLOWS = REPO / ".github" / "workflows"
 ACTIONS = REPO / ".github" / "actions"
 DOCKER_PIN = re.compile(r"^docker://\S+@sha256:[0-9a-f]{64}$")

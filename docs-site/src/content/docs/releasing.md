@@ -19,7 +19,8 @@ flowchart LR
 1. **Titles drive it.** Each pull request title is a Conventional Commit, checked by `pr-title.yml`; its type picks
    the next version, and a breaking change moves the major one.
 2. **The release pull request.** On each push to `main`, release-please updates one pull request with the next
-   version and its changelog. Merge it when you want a release.
+   version. Cut the changelog in a pull request of its own first, or the release pull request's CI stays red
+   ([Creating a release](../../../../wiki/releasing.md#2-cut-the-changelog)); then merge it when you want a release.
 3. **The tag.** The merge creates the `v*` tag and a draft release, with the token of a GitHub App that only it
    holds; a tag ruleset lets no one else create a `v*` tag.
 4. **The build.** The tag runs the release workflow: the images are built, scanned, signed and attested, and the

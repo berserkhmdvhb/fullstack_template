@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from typing import Any, cast
 
-from tests.supply_chain._workflows import REPO, workflow
+from tests.supply_chain._workflows import MERGED_PR_IF, REPO, workflow
 
 LINT_SCRIPT = REPO / "scripts" / "ci" / "shell-lint.sh"
 
@@ -48,7 +48,9 @@ def test_shellcheck_runs_on_prs_pushes_and_tags_unconditionally() -> None:
     assert "pull_request" in on, "shellcheck must run on pull requests"
     assert on["push"]["branches"] == ["main"], "shellcheck must run on pushes to main"
     assert on["push"]["tags"] == ["v*"], "shellcheck must run on tags"
-    assert "if" not in job(), "the repo job has no condition: it runs on every event"
+    assert job().get("if", MERGED_PR_IF) == MERGED_PR_IF, (
+        "runs on every event but a pull request merged into the default branch"
+    )
     assert "if" not in step(), "the Shellcheck step has no condition"
 
 

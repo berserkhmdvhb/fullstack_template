@@ -68,6 +68,10 @@ case "${1:-}" in
       done
       # ZAP writes its JSON report into the mounted /zap/wrk; the stub writes the same
       # basename into the host OUT_DIR the test controls (DAST_STUB_OUT).
+      if [ -n "${ZAP_FIXTURE:-}" ]; then
+        cp "$ZAP_FIXTURE" "${DAST_STUB_OUT:-/tmp}/$(basename "$json_arg")"
+        exit "${ZAP_EXIT:-0}"
+      fi
       [ -n "$json_arg" ] && [ -z "${ZAP_NO_JSON:-}" ] && cat > "${DAST_STUB_OUT:-/tmp}/$(basename "$json_arg")" <<'JSON'
 {"site":[{"@name":"http://localhost:8000","alerts":[
  {"pluginid":"40012","alert":"Cross Site Scripting (Reflected)","riskcode":"3","instances":[{"uri":"http://localhost:8000/a"},{"uri":"http://localhost:8000/b"}]},
@@ -214,7 +218,7 @@ _repo() {
   grep -qF 'http://localhost:8000/ready' "$CURL_ARGV"
 }
 
-@test "ZAP JSON becomes SARIF 2.1.0: one result per alert, risk mapped to level, URIs as locations; JSON kept" {
+@test "ZAP JSON becomes SARIF 2.1.0: one result per rule, one repository-file location, URLs in the message; JSON kept" {
   SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
   _stubs 0 2
   root="$(_repo)"
@@ -227,12 +231,99 @@ _repo() {
   [ "$(jq '.runs[0].results | length' "$sarif")" -eq 4 ]
   [ "$(jq -r '.runs[0].results[0].ruleId' "$sarif")" = "40012-cross-site-scripting-reflected" ]
   [ "$(jq -r '[.runs[0].results[].level] | join(",")' "$sarif")" = "error,warning,note,note" ]
-  [ "$(jq -r '.runs[0].results[0].locations[1].physicalLocation.artifactLocation.uri' "$sarif")" = "http://localhost:8000/b" ]
   [ "$(jq '.runs[0].tool.driver.rules | length' "$sarif")" -eq 4 ]
-  # locations: capped at 10; an alert with no instances falls back to the target URL
-  [ "$(jq '.runs[0].results[2].locations | length' "$sarif")" -eq 10 ]
-  [ "$(jq -r '.runs[0].results[3].locations[0].physicalLocation.artifactLocation.uri' "$sarif")" = "http://localhost:8000" ]
+  # exactly one location per result: the config file, line 1
+  [ "$(jq '[.runs[0].results[].locations | length] | unique == [1]' "$sarif")" = "true" ]
+  [ "$(jq -r '[.runs[0].results[].locations[0].physicalLocation.artifactLocation.uri] | unique | join(",")' "$sarif")" = "infra/security/config.yaml" ]
+  [ "$(jq -r '[.runs[0].results[].locations[0].physicalLocation.region.startLine] | unique | join(",")' "$sarif")" = "1" ]
+  # no fingerprint: the upload action computes it
+  [ "$(jq '[.. | objects | select(has("partialFingerprints"))] | length' "$sarif")" -eq 0 ]
+  # the tested URLs are in the message
+  [ "$(jq -r '.runs[0].results[0].message.text' "$sarif")" = "Cross Site Scripting (Reflected): http://localhost:8000/a, http://localhost:8000/b" ]
+  # capped at 10, then "and N more"
+  jq -r '.runs[0].results[2].message.text' "$sarif" | grep -qF 'http://localhost:8000/p7 and 2 more'
+  [ "$(jq -r '.runs[0].results[2].message.text' "$sarif" | grep -o 'http://' | wc -l)" -eq 10 ]
+  # an alert with no instances gets the target URL
+  [ "$(jq -r '.runs[0].results[3].message.text' "$sarif")" = "Non-Storable Content: http://localhost:8000" ]
   [ "$(jq -r '.alerts' "$SEC_OUTPUT_DIR/dast/report.json")" = "4" ]
+}
+
+@test "no uri in the SARIF has a scheme, and the file it names exists in the repository" {
+  SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
+  _stubs 0 2
+  root="$(_repo)"
+  run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
+  [ "$status" -eq 0 ]
+  sarif="$SEC_OUTPUT_DIR/dast/dast.sarif"
+  [ "$(jq '[.. | objects | select(has("uri")) | .uri] | length' "$sarif")" -gt 0 ]
+  [ "$(jq '[.. | objects | select(has("uri")) | .uri | select(test("^[A-Za-z][A-Za-z0-9+.-]*:"))] | length' "$sarif")" -eq 0 ]
+  repo_root="$(cd "$(dirname "$SCRIPT")/../../.." && pwd)"
+  while IFS= read -r f; do [ -f "$repo_root/$f" ]; done < <(jq -r '.. | objects | select(has("uri")) | .uri' "$sarif")
+}
+
+@test "alerts with the same rule id merge: instances combined, highest level, first-seen order" {
+  SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
+  _stubs 0 2
+  ZAP_FIXTURE="$BATS_TEST_TMPDIR/zap-fixture.json"
+  export ZAP_FIXTURE
+  cat > "$ZAP_FIXTURE" <<'JSON'
+{"site":[
+ {"@name":"http://localhost:8000","alerts":[
+  {"pluginid":"10038","alert":"CSP Header Not Set","riskcode":"1","instances":[{"uri":"http://localhost:8000/x"}]},
+  {"pluginid":"10020","alert":"Missing Anti-clickjacking Header","riskcode":"2","instances":[{"uri":"http://localhost:8000/c"}]}]},
+ {"@name":"http://other:8000","alerts":[
+  {"pluginid":"10038","alert":"CSP Header Not Set","riskcode":"3","instances":[{"uri":"http://other:8000/y"},{"uri":"http://localhost:8000/x"}]}]}]}
+JSON
+  root="$(_repo)"
+  run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
+  [ "$status" -eq 0 ]
+  sarif="$SEC_OUTPUT_DIR/dast/dast.sarif"
+  [ "$(jq '.runs[0].results | length' "$sarif")" -eq 2 ]
+  [ "$(jq '.runs[0].tool.driver.rules | length' "$sarif")" -eq 2 ]
+  [ "$(jq -r '.runs[0].results[0].ruleId' "$sarif")" = "10038-csp-header-not-set" ]
+  [ "$(jq -r '.runs[0].results[0].level' "$sarif")" = "error" ]
+  [ "$(jq -r '.runs[0].results[0].message.text' "$sarif")" = "CSP Header Not Set: http://localhost:8000/x, http://other:8000/y" ]
+  [ "$(jq -r '.runs[0].results[1].ruleId' "$sarif")" = "10020-missing-anti-clickjacking-header" ]
+}
+
+@test "a URL with [ ] { } or a backslash is escaped so the SARIF reader shows it literally" {
+  SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
+  _stubs 0 2
+  ZAP_FIXTURE="$BATS_TEST_TMPDIR/zap-fixture.json"
+  export ZAP_FIXTURE
+  cat > "$ZAP_FIXTURE" <<'JSON'
+{"site":[{"@name":"http://localhost:8000","alerts":[
+  {"pluginid":"1","alert":"Odd [name]","riskcode":"1","instances":[{"uri":"http://localhost:8000/a[0]?q={0}\\z"}]}]}]}
+JSON
+  root="$(_repo)"
+  run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
+  [ "$status" -eq 0 ]
+  want='Odd \[name\]: http://localhost:8000/a\[0\]?q={{0}}\\z'
+  [ "$(jq -r '.runs[0].results[0].message.text' "$SEC_OUTPUT_DIR/dast/dast.sarif")" = "$want" ]
+  # the rule's shortDescription is a message string too
+  [ "$(jq -r '.runs[0].tool.driver.rules[0].shortDescription.text' "$SEC_OUTPUT_DIR/dast/dast.sarif")" = 'Odd \[name\]' ]
+}
+
+@test "instances without a usable uri are dropped: no uri, empty uri and no instances fall back to the target" {
+  SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
+  _stubs 0 2
+  ZAP_FIXTURE="$BATS_TEST_TMPDIR/zap-fixture.json"
+  export ZAP_FIXTURE
+  cat > "$ZAP_FIXTURE" <<'JSON'
+{"site":[{"@name":"http://localhost:8000","alerts":[
+  {"pluginid":"1","alert":"X","riskcode":"2","instances":[{"method":"GET"}]},
+  {"pluginid":"2","alert":"Y","riskcode":"2","instances":[{"method":"GET"},{"uri":"http://localhost:8000/m"}]},
+  {"pluginid":"3","alert":"Z","riskcode":"2","instances":[{"uri":""}]},
+  {"pluginid":"4","alert":"W","riskcode":"2","instances":[]}]}]}
+JSON
+  root="$(_repo)"
+  run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
+  [ "$status" -eq 0 ]
+  sarif="$SEC_OUTPUT_DIR/dast/dast.sarif"
+  [ "$(jq -r '.runs[0].results[0].message.text' "$sarif")" = "X: http://localhost:8000" ]
+  [ "$(jq -r '.runs[0].results[1].message.text' "$sarif")" = "Y: http://localhost:8000/m" ]
+  [ "$(jq -r '.runs[0].results[2].message.text' "$sarif")" = "Z: http://localhost:8000" ]
+  [ "$(jq -r '.runs[0].results[3].message.text' "$sarif")" = "W: http://localhost:8000" ]
 }
 
 @test "a relative SEC_OUTPUT_DIR from another cwd still gives docker an absolute -v source" {

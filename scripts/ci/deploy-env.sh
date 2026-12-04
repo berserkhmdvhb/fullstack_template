@@ -32,7 +32,7 @@
 # then) as headers from a file, never on a command line; the URL goes to GITHUB_OUTPUT as `url` only with
 # PREVIEW_URL_PUBLIC=true (preview.yml sets it when PREVIEW_DOMAIN is a variable: a secret domain stays out
 # of the public deployments page).
-# Dev, qa and production: with EDGE_DOMAIN (a GitHub environment variable; the zone of that environment's
+# Dev, qa and production: with EDGE_DOMAIN (a GitHub environment variable or secret; the zone of that environment's
 # hostname) the one host is composed here, <SERVICE_NAME>.<EDGE_DOMAIN> for production and
 # <SERVICE_NAME>-<DEPLOY_ENV>.<EDGE_DOMAIN> for dev and qa, so the committed values keep their placeholder
 # domain and no real domain is committed (the placeholder guard then has nothing to refuse). Unset, the

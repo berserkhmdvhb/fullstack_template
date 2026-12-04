@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.supply_chain._workflows import REPO, unpinned_uses
+from tests.supply_chain._workflows import MERGED_PR_IF, REPO, unpinned_uses
 
 LINTER = REPO / "infra/security/ci_hardening_lint.py"
 WRAPPER = REPO / "infra/security/check-ci-hardening.sh"
@@ -245,7 +245,7 @@ def test_ci_has_a_blocking_always_on_workflows_job() -> None:
     job = workflow("ci.yml")["jobs"]["workflows"]
     assert job["permissions"] == {"contents": "read"}
     assert "timeout-minutes" in job
-    assert "if" not in job
+    assert job.get("if", MERGED_PR_IF) == MERGED_PR_IF
     assert "needs" not in job
     assert "continue-on-error" not in job
     steps = job["steps"]

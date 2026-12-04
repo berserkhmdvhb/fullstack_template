@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from tests.supply_chain._workflows import every_step, workflow
+from tests.supply_chain._workflows import MERGED_PR_IF, every_step, workflow
 
 BLOCKING = {"codeql", "dependency-review", "gitleaks"}
 ADVISORY = {"pip-audit", "advisory"}
@@ -50,7 +50,9 @@ def test_security_yml_is_wired_into_the_pipeline() -> None:
     caller = ci["jobs"]["security"]
     assert caller["uses"] == "./.github/workflows/security.yml"
     assert "needs" not in caller, "no gate may skip the security jobs"
-    assert "if" not in caller, "no condition may skip the security jobs"
+    assert caller.get("if", MERGED_PR_IF) == MERGED_PR_IF, (
+        "only a pull request merged into the default branch skips it"
+    )
     assert "pull_request" in ci["on"], "the security jobs must run on pull requests"
     assert ci["on"]["push"]["branches"] == ["main"]
     assert "workflow_call" in workflow("security.yml")["on"]

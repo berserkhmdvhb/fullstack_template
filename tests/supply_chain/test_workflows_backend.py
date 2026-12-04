@@ -5,8 +5,12 @@ from __future__ import annotations
 import re
 from typing import Any
 
+import pytest
+
+from tests.supply_chain._expr import Unsupported, condition, evaluate, interpolate
 from tests.supply_chain._workflows import (
     ACTIONS,
+    MERGED_PR_IF,
     REPO,
     WORKFLOWS,
     all_files,
@@ -33,8 +37,149 @@ def test_ci_triggers_and_concurrency() -> None:
     assert set(ci["on"]) == {"pull_request", "push", "workflow_dispatch"}
     assert ci["on"]["push"]["branches"] == ["main"]
     assert ci["on"]["push"]["tags"] == ["v*"]
-    assert ci["concurrency"]["group"] == "${{ github.workflow }}-${{ github.ref }}"
     assert "pull_request" in str(ci["concurrency"]["cancel-in-progress"])
+
+
+def _pr(
+    number: int | None,
+    *,
+    state: str = "open",
+    merged: bool = False,
+    base: str = "main",
+) -> dict[str, Any]:
+    return {"number": number, "state": state, "merged": merged, "base": {"ref": base}}
+
+
+def _context(event: str, ref: str, pull_request: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The `github` context of one event; every field a guard could read."""
+    payload: dict[str, Any] = {"repository": {"default_branch": "main"}}
+    if pull_request is not None:
+        payload["pull_request"] = pull_request
+    github = {"workflow": "CI", "event_name": event, "ref": ref, "run_id": 99, "event": payload}
+    return {"github": github}
+
+
+# name -> (context, whether ci.yml's jobs run)
+SCENARIOS = {
+    "open pull request": (_context("pull_request", "refs/pull/7/merge", _pr(7)), True),
+    "closed, unmerged pull request": (
+        _context("pull_request", "refs/pull/7/merge", _pr(7, state="closed")),
+        True,
+    ),
+    "merged into the default branch": (
+        _context("pull_request", "refs/heads/main", _pr(7, state="closed", merged=True)),
+        False,
+    ),
+    "merged into another branch": (
+        _context(
+            "pull_request",
+            "refs/heads/release",
+            _pr(7, state="closed", merged=True, base="release"),
+        ),
+        True,
+    ),
+    "push to main": (_context("push", "refs/heads/main"), True),
+    "tag push": (_context("push", "refs/tags/v1.2.3"), True),
+    "dispatch": (_context("workflow_dispatch", "refs/heads/main"), True),
+}
+
+
+def _group(context: dict[str, Any]) -> str:
+    return interpolate(workflow("ci.yml")["concurrency"]["group"], context)
+
+
+def test_ci_concurrency_group_is_never_shared_by_a_pull_request_and_a_push() -> None:
+    open7 = _group(_context("pull_request", "refs/pull/7/merge", _pr(7)))
+    open7_again = _group(_context("pull_request", "refs/pull/7/merge", _pr(7, state="closed")))
+    open8 = _group(_context("pull_request", "refs/pull/8/merge", _pr(8)))
+    merged7 = _group(SCENARIOS["merged into the default branch"][0])
+    no_number = _group(_context("pull_request", "refs/pull/7/merge", _pr(None)))
+    others = [_group(SCENARIOS[n][0]) for n in ("push to main", "tag push", "dispatch")]
+    assert open7 == open7_again
+    assert len({open7, open8, merged7}) == len([open7, open8, merged7]), (
+        "a merged pull request's event cancels no open run"
+    )
+    assert no_number.endswith("99"), "an empty number falls back to the run id"
+    assert not {open7, open8, merged7, no_number} & set(others)
+    assert others[0] != others[1]
+    assert others[0] == others[2], "a dispatch on main shares the push group, as before"
+
+
+def test_ci_cancels_only_pull_request_runs() -> None:
+    expected = {
+        "open pull request": True,
+        "merged into the default branch": True,
+        "push to main": False,
+        "tag push": False,
+        "dispatch": False,
+    }
+    cancel = workflow("ci.yml")["concurrency"]["cancel-in-progress"]
+    for name, want in expected.items():
+        assert (interpolate(cancel, SCENARIOS[name][0]) == "true") is want, name
+
+
+def _job_runs(jobs: dict[str, Any], name: str, context: dict[str, Any]) -> bool:
+    """Whether a job runs: its needs ran (unless `if:` calls a status function) and `if:` holds."""
+    job = jobs[name]
+    needs = job.get("needs", [])
+    needs = [needs] if isinstance(needs, str) else needs
+    ran = {n: _job_runs(jobs, n, context) for n in needs}
+    needs_ctx = {
+        n: {"result": "success" if r else "skipped", "outputs": dict.fromkeys(_OUTPUTS, "true")}
+        for n, r in ran.items()
+    }
+    ctx = {**context, "needs": needs_ctx}
+    cond = job.get("if")
+    if cond is not None and re.search(r"always\(\)|cancelled\(\)", str(cond)):
+        return condition(cond, ctx)
+    return all(ran.values()) and condition(cond, ctx)
+
+
+_OUTPUTS = ("backend", "frontend", "pins", "images", "kind", "docs")
+
+
+def test_ci_jobs_run_or_skip_by_scenario() -> None:
+    """A label change after the merge into the default branch runs nothing; every other event runs
+    every job (image-plan, images and kind only for a pull request). The `if:` of every job is
+    evaluated from the YAML, with every path filter true."""
+    jobs = workflow("ci.yml")["jobs"]
+    pull_request_only = {"image-plan", "images", "kind"}
+    for name, (context, runs) in SCENARIOS.items():
+        is_pr = context["github"]["event_name"] == "pull_request"
+        ran = {j for j in jobs if _job_runs(jobs, j, context)}
+        want = set(jobs) - (set() if is_pr else pull_request_only) if runs else set()
+        assert ran == want, name
+
+
+def test_a_closed_unmerged_pull_request_never_skips_ci_ok() -> None:
+    """A skipped `CI OK` counts as passed for a required check. If a label event on a closed,
+    unmerged pull request skipped it, the failing head commit would carry a passing `CI OK` and the
+    pull request could be reopened and merged before the new run reports. Only a pull request
+    merged into the default branch, which can never be reopened, may skip. One merged into another
+    branch must run: its head commit may be the head of another pull request into the default
+    branch, which would otherwise merge with a skipped (passing) `CI OK`."""
+    jobs = workflow("ci.yml")["jobs"]
+    for name in ("closed, unmerged pull request", "merged into another branch"):
+        assert _job_runs(jobs, "ci-ok", SCENARIOS[name][0]), name
+    assert not _job_runs(jobs, "ci-ok", SCENARIOS["merged into the default branch"][0])
+    assert "always()" in jobs["ci-ok"]["if"], "it must still judge the jobs it needs"
+
+
+def test_the_evaluator_refuses_what_it_does_not_know() -> None:
+    ctx = {"github": {"event_name": "Push"}}
+    assert evaluate("github.event_name == 'push'", ctx) is True, "strings compare ignoring case"
+    assert evaluate("false || true", ctx) is True
+    for text in (
+        "!github.x == 'a'",
+        "github.x ~ 1",
+        "toJSON(github)",
+        "a <= 1",
+        "github.nothing == false",  # null against a boolean: GitHub coerces, so say so
+        "format('{0}' 'x')",  # a missing comma
+        "unknown.event_name",
+    ):
+        with pytest.raises(Unsupported):
+            evaluate(text, ctx)
 
 
 def test_ci_jobs_and_changes_outputs() -> None:
@@ -44,7 +189,7 @@ def test_ci_jobs_and_changes_outputs() -> None:
     assert jobs["backend"]["needs"] == "changes"
     assert jobs["backend"]["uses"] == "./.github/workflows/reusable-backend.yml"
     assert "needs" not in jobs["repo"], "the repo job is not path-filtered"
-    assert "if" not in jobs["repo"]
+    assert jobs["repo"]["if"] == MERGED_PR_IF
 
 
 def test_reusable_backend_jobs() -> None:

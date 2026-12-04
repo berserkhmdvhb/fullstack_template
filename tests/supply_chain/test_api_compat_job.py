@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any, cast
 
-from tests.supply_chain._workflows import WORKFLOWS, load, workflow
+from tests.supply_chain._workflows import MERGED_PR_IF, WORKFLOWS, load, workflow
 
 LABEL = "breaking-change"
 FIRST_PARENT_DEPTH = 2
@@ -40,7 +40,9 @@ def test_no_job_is_conditioned_on_the_event_action_or_a_label() -> None:
 def test_the_job_is_blocking_least_privilege_and_always_runs() -> None:
     j = job()
     assert "continue-on-error" not in j
-    assert "if" not in j, "the script skips pushes itself; a skipped job would hide the gate"
+    assert j["if"] == MERGED_PR_IF, (
+        "the script skips pushes itself; only a merge into the default branch skips"
+    )
     assert "needs" not in j
     assert j["permissions"] == {"contents": "read"}
     assert "timeout-minutes" in j

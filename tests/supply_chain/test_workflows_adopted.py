@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 
-from tests.supply_chain._workflows import workflow
+from tests.supply_chain._workflows import MERGED_PR_IF, workflow
 
 JOB = workflow("ci.yml")["jobs"]["adopted"]
 STEPS = JOB["steps"]
@@ -19,7 +19,7 @@ def _runs() -> str:
 
 
 def test_it_always_runs_behind_the_gate_with_a_read_only_token_and_its_own_budget() -> None:
-    assert "if" not in JOB
+    assert JOB.get("if", MERGED_PR_IF) == MERGED_PR_IF
     assert "adopted" in workflow("ci.yml")["jobs"]["ci-ok"]["needs"]
     assert JOB["permissions"] == {"contents": "read"}
     assert 0 < JOB["timeout-minutes"] <= 40  # noqa: PLR2004 (the measured run, plus the system-deps step's room)
