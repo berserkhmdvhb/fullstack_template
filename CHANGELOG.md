@@ -9,6 +9,8 @@ All notable changes to this project, following [Keep a Changelog](https://keepac
 <!-- Future changes accumulate here. When cutting a release, rename this heading to the
      version + date and open a fresh [Unreleased] above it (see wiki/releasing.md). -->
 
+## [4.1.1] — 2026-12-04
+
 ### Upgrading
 
 - **Before taking this, give `CHANGELOG.md` a `## [<version>]` heading for your `.release-please-manifest.json` version.** A new test fails without it (`0.0.0`, an adopted copy's reset manifest, is exempt), and it needs the file to exist. Add the heading for the manifest's version by hand (in an adopted copy, remove the template's version sections first); later releases follow [Creating a Release](./wiki/releasing.md#2-cut-the-changelog), step 2.
@@ -17,6 +19,8 @@ All notable changes to this project, following [Keep a Changelog](https://keepac
 ### Changed
 
 - **The release pull request's CI fails until the changelog is cut.** A test compares the manifest's version with the changelog's headings, and cutting the changelog is a step of its own before the merge ([Creating a Release](./wiki/releasing.md#2-cut-the-changelog); [Upgrading](./wiki/template-upgrades.md#upgrading)). Until the changelog is cut, take the Upgrading step above.
+
+- **The README names the image scanners, and the release guide says which changes need a deploy and when to switch deploys on.** Syft, Grype and Grant are named with when they run; the Kyverno note says what is left to the cluster admin ([Releasing](./wiki/releasing.md#deploys-and-their-switches)). Nothing to do when adopting.
 
 ### Fixed
 
