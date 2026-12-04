@@ -8,15 +8,14 @@
 # --output-file-path wins, ONE path is a directory (results_<format>.<ext> inside it),
 # and nothing goes to stdout. CHECKOV_MODE picks the JSON the real tool writes: `list`
 # (several frameworks), `object` (one framework), `flat` (a scan that found nothing),
-# `none` (no file), `invalid`, `empty` ({}), `newline`. CHECKOV_URIS / CHECKOV_HELM_URIS /
-# CHECKOV_SUPPRESSED are the SARIF locations of the failed, chart and suppressed
-# results ("uri" or "uri|resource"). A stub helm answers `version --short`. So the scan
-# logic — the single invocation, the files where checkov writes them, counts from a list
-# or an object, the verdicts (SKIPPED / RED / GREEN / ERROR), which SARIF is uploaded,
-# the path mapping, the chart grouping, the Helm 3 selection, the exclusions and the
-# advisory exit code — is tested without installing checkov. Each case runs in its own
-# shell, so no state bleeds (which is why a test may export the stub's knobs:
-# the SC2030 and SC2031 warnings do not apply).
+# `none` (no file), `invalid`, `empty` ({}), `newline`. The wrapper calls it twice: on the
+# repository (CHECKOV_MODE, CHECKOV_EXIT, CHECKOV_URIS, CHECKOV_SUPPRESSED: the SARIF
+# locations, "uri" or "uri|resource") and on the rendered charts (CHART_MODE, CHART_EXIT,
+# CHART_URIS, CHART_SUPPRESSED, the uris as the real tool names them there:
+# <number>/<chart name>/templates/x.yaml). A stub helm renders by copying templates/. So the
+# scan logic is tested without installing checkov or helm. Each case runs in its own shell,
+# so no state bleeds (which is why a test may export the stub's knobs: the SC2030 and
+# SC2031 warnings do not apply).
 # -----------------------------------------------------------------------------
 # shellcheck disable=SC2030,SC2031
 
@@ -28,33 +27,52 @@ setup() {
   BASE_PATH="$PATH"
 }
 
-# _stub_helm VERSION [NAME] — a stub helm that answers `version --short` with VERSION
-# (an empty VERSION: a helm that fails). NAME is helm (default) or helm3.
+# _stub_helm [DIR] — a helm (in DIR, default a directory first on PATH) that logs its call
+# and renders `template <chart> --output-dir <out>` as the real one does: one file per
+# template under <out>/<chart name>/. A chart name in HELM_FAIL does not render; HELM_WARN
+# makes it write to stderr and succeed.
 _stub_helm() {
-  local bindir="$BATS_TEST_TMPDIR/helmbin" name="${2:-helm}"
+  local bindir="${1:-$BATS_TEST_TMPDIR/bin}"
   mkdir -p "$bindir"
-  if [ -n "$1" ]; then
-    # shellcheck disable=SC2016
-    printf '#!/usr/bin/env bash\n[ "$1" = version ] && echo "%s+gabcdef" && exit 0\nexit 1\n' "$1" > "$bindir/$name"
-  else
-    printf '#!/usr/bin/env bash\nexit 1\n' > "$bindir/$name"
-  fi
-  chmod +x "$bindir/$name"
-  export PATH="$bindir:$PATH"
+  cat > "$bindir/helm" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$0 $*" >> "$HELM_ARGV"
+[ "$1 $3" = "template --output-dir" ] || { echo "unexpected call: $*" >&2; exit 64; }
+name="$(sed -n 's/^name: *//p' "$2/Chart.yaml")"
+case " ${HELM_FAIL:-} " in *" $name "*) echo "Error: execution error at ($name/templates/a.yaml:1:4): boom" >&2; exit 1 ;; esac
+[ -z "${HELM_WARN:-}" ] || echo "walk.go:75: found symbolic link" >&2
+mkdir -p "$4/$name"
+[ ! -d "$2/templates" ] || cp -r "$2/templates" "$4/$name/"
+echo "wrote $4/$name/templates"
+EOF
+  chmod +x "$bindir/helm"
 }
 
-# _stub_checkov EXIT — a stub checkov that behaves like the real one (see the header)
-# and exits $1. It also leaves a v3 `helm` (and a failing `helm3`) on PATH; a test that
-# needs another helm calls _stub_helm after it.
+# _no_helm — a PATH without any helm: the host's directories that hold one become a
+# directory of links to everything else in them.
+_no_helm() {
+  local d out="" f n=0
+  rm -f "$BATS_TEST_TMPDIR/bin/helm"
+  while IFS= read -r d; do
+    if [ -e "$d/helm" ]; then
+      n=$((n + 1)); mkdir -p "$BATS_TEST_TMPDIR/nohelm$n"
+      for f in "$d"/*; do [ "${f##*/}" = helm ] || ln -sf "$f" "$BATS_TEST_TMPDIR/nohelm$n/"; done
+      d="$BATS_TEST_TMPDIR/nohelm$n"
+    fi
+    out+="${out:+:}$d"
+  done < <(tr ':' '\n' <<< "$PATH")
+  export PATH="$out"
+}
+
+# _stub_checkov EXIT — a stub checkov that behaves like the real one (see the header); the
+# repository scan exits $1. The chart scan exits 1 when it has failed checks. A helm that
+# renders is on PATH too.
 _stub_checkov() {
   local bindir="$BATS_TEST_TMPDIR/bin"
   mkdir -p "$bindir"
   cat > "$bindir/checkov" <<'EOF'
 #!/usr/bin/env bash
-printf '%s\n' "$*" >> "$CHECKOV_ARGV"
-pwd >> "$CHECKOV_PWD"
-{ command -v helm; helm version --short; } >> "$CHECKOV_HELM_SEEN" 2>&1 || true
-fmts=(); paths=(); prev=""
+fmts=(); paths=(); prev=""; chart=0
 for a in "$@"; do
   case "$prev" in
     -o) fmts+=("$a") ;;
@@ -62,34 +80,40 @@ for a in "$@"; do
   esac
   prev="$a"
 done
-mode="${CHECKOV_MODE:-list}"
-# Entries are "uri" or "uri|resource"; k = kubernetes failures, h = helm failures, s = suppressed.
-entries="$(jq -nc --arg k "${CHECKOV_URIS:-}" --arg h "${CHECKOV_HELM_URIS:-}" --arg s "${CHECKOV_SUPPRESSED:-}" '
+[[ " $* " == *" terraform "* ]] || chart=1
+if [ "$chart" -eq 1 ]; then
+  printf '%s\n' "$*" >> "$CHART_ARGV"; find . -type f | LC_ALL=C sort > "$CHART_SEEN"
+  mode="${CHART_MODE:-object}" sarif_kind="${CHART_SARIF:-ok}" uris="${CHART_URIS:-}" supp="${CHART_SUPPRESSED:-}" parse="${CHART_PARSE:-0}" res="${CHART_RESOURCES:-3}"
+  rc="${CHART_EXIT:-$([ -n "$uris" ] && echo 1 || echo 0)}"
+else
+  printf '%s\n' "$*" >> "$CHECKOV_ARGV"; pwd >> "$CHECKOV_PWD"
+  mode="${CHECKOV_MODE:-list}" sarif_kind="${CHECKOV_SARIF:-ok}" uris="${CHECKOV_URIS:-}" supp="${CHECKOV_SUPPRESSED:-}" parse="${CHECKOV_PARSE:-0}" res=2
+  rc="${CHECKOV_EXIT:-0}"
+fi
+# Entries are "uri" or "uri|resource", separated by spaces.
+entries="$(jq -nc --arg f "$uris" --arg s "$supp" '
   def parse($str; $kind): ($str | split(" ") | map(select(length > 0)) | to_entries
     | map(.key as $i | (.value | split("|")) as $p | {uri: $p[0], res: ($p[1] // ("Pod.default." + $p[0])), kind: $kind, start: (3 + $i * 10)}));
-  parse($k; "k") + parse($h; "h") + parse($s; "s")')"
-sarif="$(jq -nc --argjson e "$entries" '{version:"2.1.0",runs:[{tool:{driver:{name:"Checkov",rules:[]}},results:($e | map(
-  {ruleId:"CKV_K8S_1",level:"error",message:{text:"m"},locations:[{physicalLocation:{artifactLocation:{uri:.uri},region:{startLine:.start,endLine:(.start + 6),snippet:{text:"x"}}}}]}
+  parse($f; "f") + parse($s; "s")')"
+sarif="$(jq -nc --argjson e "$entries" '{version:"2.1.0",runs:[{tool:{driver:{name:"Checkov",rules:($e | if length > 0 then [{id:"CKV_K8S_1"}] else [] end)}},results:($e | map(
+  {ruleId:"CKV_K8S_1",ruleIndex:0,level:"error",message:{text:"m"},locations:[{physicalLocation:{artifactLocation:{uri:.uri},region:{startLine:.start,endLine:(.start + 6),snippet:{text:"x"}}}}]}
   + (if .kind == "s" then {suppressions:[{kind:"inSource",justification:"skipped"}]} else {} end)))}]}')"
-failed="$(jq -nc --argjson e "$entries" '$e | map(select(.kind != "s") | {kind, check_id:"CKV_K8S_1",file_path:("/" + (.uri | sub("^tmp[^/]*/"; "") | gsub("%20"; " "))),file_line_range:[.start,(.start + 6)],resource:.res})')"
-parse="${CHECKOV_PARSE:-0}"
-# CHECKOV_HELM_DIRS: the chart directories the helm framework left records for ("." = any record)
-passed="$(jq -nc --arg d "${CHECKOV_HELM_DIRS:-.}" '$d | split(" ") | map(select(length > 0) | {check_id:"CKV_K8S_2",file_path:(if . == "." then "/templates/p.yaml" else "/" + . + "/templates/p.yaml" end)})')"
-entry() { # kind check_type resources
-  jq -nc --argjson f "$failed" --argjson ps "$passed" --arg k "$1" --arg t "$2" --argjson r "$3" --argjson p "$parse" \
-    '($f | map(select(.kind == $k))) as $x | {check_type:$t,results:{passed_checks:(if $k == "h" then $ps else [] end),failed_checks:$x},summary:{passed:4,failed:($x | length),skipped:0,parsing_errors:$p,resource_count:$r}}'
+failed="$(jq -nc --argjson e "$entries" '$e | map(select(.kind == "f") | {check_id:"CKV_K8S_1",file_path:("/" + (.uri | gsub("%20"; " "))),file_line_range:[.start,(.start + 6)],resource:.res})')"
+entry() { # check_type resources
+  jq -nc --argjson f "$failed" --arg t "$1" --argjson r "$2" --argjson p "$parse" \
+    '{check_type:$t,results:{passed_checks:[],failed_checks:$f},summary:{passed:4,failed:($f | length),skipped:0,parsing_errors:$p,resource_count:$r}}'
 }
 case "$mode" in
-  list)    json="$( { entry k kubernetes 2; [ -n "${CHECKOV_NO_HELM:-}" ] || entry h helm 3; } | jq -sc .)" ;;
-  object)  json="$(entry k kubernetes 2)" ;;
+  list)    json="$( { entry kubernetes "$res"; failed='[]' entry terraform 1; } | jq -sc .)" ;;
+  object)  json="$(entry kubernetes "$res")" ;;
   flat)    json="{\"passed\":0,\"failed\":0,\"skipped\":0,\"parsing_errors\":$parse,\"resource_count\":0,\"checkov_version\":\"0.0.0\"}" ;;
   empty)   json='{}' ;;
   newline) json='' ;;
   invalid) json='this is not json' ;;
-  none)    exit "${CHECKOV_EXIT:-0}" ;;
+  none)    exit "$rc" ;;
 esac
 write() { # format content path
-  case "$CHECKOV_SARIF:$1" in
+  case "$sarif_kind:$1" in
     missing:sarif) return 0 ;;
     invalid:sarif) set -- "$1" 'garbage' "$3" ;;
     empty:sarif) set -- "$1" '{"version":"2.1.0","runs":[{"results":[]}]}' "$3" ;;
@@ -109,19 +133,16 @@ else
     case "${fmts[$i]}" in sarif) write sarif "$sarif" "${paths[$i]}" ;; json) write json "$json" "${paths[$i]}" ;; esac
   done
 fi
-exit "${CHECKOV_EXIT:-0}"
+exit "$rc"
 EOF
   chmod +x "$bindir/checkov"
   export CHECKOV_BIN="$bindir/checkov"
-  export CHECKOV_SARIF=ok
-  export TOOLS_DIR="$BATS_TEST_TMPDIR/tools"    # no pinned helm3 of the host sneaks in
+  export TOOLS_DIR="$BATS_TEST_TMPDIR/tools"    # no pinned helm of the host sneaks in
   export CHECKOV_EXIT="${1:-0}"          # the finding path: _stub_checkov 1 makes the pass exit 1
-  export CHECKOV_ARGV="$BATS_TEST_TMPDIR/checkov.argv"; : > "$CHECKOV_ARGV"
-  export CHECKOV_PWD="$BATS_TEST_TMPDIR/checkov.pwd"; : > "$CHECKOV_PWD"
-  export CHECKOV_HELM_SEEN="$BATS_TEST_TMPDIR/checkov.helm"; : > "$CHECKOV_HELM_SEEN"
+  local f
+  for f in CHECKOV_ARGV CHECKOV_PWD CHART_ARGV CHART_SEEN HELM_ARGV; do export "$f=$BATS_TEST_TMPDIR/$f"; : > "$BATS_TEST_TMPDIR/$f"; done
   export PATH="$bindir:$BASE_PATH"
-  _stub_helm ""  helm3
-  _stub_helm v3.22.1
+  _stub_helm
 }
 
 # _stub_install_fail — simulate "checkov absent AND its pip install fails": point
@@ -175,25 +196,28 @@ _stub_rust() {
   export PATH="$bindir:$BASE_PATH"
 }
 
-# _repo — a fixture repo root WITH an IaC surface (a Helm Chart.yaml, chart templates and
-# raw manifests, among them names with a space, symbols and a non-ASCII letter).
-_repo() {
-  local root="$BATS_TEST_TMPDIR/repo"
-  mkdir -p "$root" "$BATS_TEST_TMPDIR/out"
-  printf '%s\n' "apiVersion: v2" "name: your-service-name" "version: 0.1.0" > "$root/Chart.yaml"
-  mkdir -p "$root/charts/c/templates" "$root/deploy"
-  printf '%s\n' "kind: Pod" > "$root/charts/c/templates/a.yaml"
-  printf '%s\n' "kind: Pod" > "$root/charts/c/templates/b.yaml"
-  local f
+# _chart ROOT DIR NAME [TYPE] — a chart in DIR with two templates.
+_chart() {
+  mkdir -p "$1/$2/templates"
+  printf '%s\n' "apiVersion: v2" "name: $3" "version: 0.1.0" ${4:+"type: $4"} > "$1/$2/Chart.yaml"
+  printf '%s\n' "kind: Pod" > "$1/$2/templates/a.yaml"
+  printf '%s\n' "kind: Pod" > "$1/$2/templates/b.yaml"
+}
+
+# _repo_raw — a fixture repo root with raw manifests only, among them names with a space,
+# symbols and a non-ASCII letter (no Helm needed).
+_repo_raw() {
+  local root="$BATS_TEST_TMPDIR/repo" f
+  mkdir -p "$root/deploy" "$BATS_TEST_TMPDIR/out"
   for f in x.yaml "my pod.yaml" "a@b+c(1)[2].yaml" "é.yaml"; do printf '%s\n' "kind: Pod" > "$root/deploy/$f"; done
   printf '%s' "$root"
 }
 
-# _repo_raw — the same without a chart (no Helm needed).
-_repo_raw() {
+# _repo — the same with a chart whose directory (charts/my-app) is not named like it (app).
+_repo() {
   local root
-  root="$(_repo)"
-  rm -f "$root/Chart.yaml"
+  root="$(_repo_raw)"
+  _chart "$root" charts/my-app app
   printf '%s' "$root"
 }
 
@@ -207,24 +231,29 @@ _repo_none() {
 }
 
 # _nomatch PATTERN — stdin has no line matching the extended regex (a bare `!` never fails a bats test).
-_nomatch() { ! grep -Eq -- "$1"; }
+_nomatch() { ! grep -Eq -e "$1"; }
 
 # _status — the verdict in the report; _runs — how many SARIF runs the upload would carry.
 _status() { yq -r '.status' "$SEC_OUTPUT_DIR/iac/report.json"; }
 _runs() { jq '.runs | length' "$SEC_OUTPUT_DIR/iac/iac.sarif"; }
+_uris() { jq -r '[.runs[].results[].locations[0].physicalLocation.artifactLocation.uri] | sort | join(" ")' "$SEC_OUTPUT_DIR/iac/iac.sarif"; }
 _results() { jq '[.runs[].results[]] | length' "$SEC_OUTPUT_DIR/iac/iac.sarif"; }
 
-@test "one invocation, all four frameworks, the files where checkov writes them, a short summary instead of the JSON, GREEN" {
+@test "one scan of the repository and one of the rendered charts, the files where checkov writes them, a short summary instead of the JSON, GREEN" {
   SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
   _stub_checkov 0
   root="$(_repo)"
   run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
   [ "$status" -eq 0 ]
-  # exactly one scan, run inside the repo root over its tree (relative paths in the SARIF).
+  # exactly one repository scan, run inside the repo root over its tree (relative paths in the SARIF).
   [ "$(grep -c . "$CHECKOV_ARGV")" -eq 1 ]
   [ "$(<"$CHECKOV_PWD")" = "$(cd "$root" && pwd)" ]
   grep -qF -- '-d .' "$CHECKOV_ARGV"
-  for fw in terraform cloudformation kubernetes helm; do grep -qF "$fw" "$CHECKOV_ARGV"; done
+  grep -qF -- '--framework terraform cloudformation kubernetes --skip' "$CHECKOV_ARGV"
+  [ "$(grep -c . "$CHART_ARGV")" -eq 1 ]
+  grep -qE -- '^-d \. --framework kubernetes ' "$CHART_ARGV"
+  grep -qF -- "$SEC_OUTPUT_DIR/iac/iac-charts.sarif.json,$SEC_OUTPUT_DIR/iac/checkov-charts.json" "$CHART_ARGV"
+  [ "$(<"$CHART_SEEN")" = "$(printf '%s\n' ./0/app/templates/a.yaml ./0/app/templates/b.yaml)" ]
   # one --output-file-path with the two files as a comma-separated list, one per -o format.
   [ "$(grep -o -- '--output-file-path' "$CHECKOV_ARGV" | wc -l)" -eq 1 ]
   grep -qF -- "-o sarif -o json --output-file-path $SEC_OUTPUT_DIR/iac/iac.sarif.json,$SEC_OUTPUT_DIR/iac/checkov.json" "$CHECKOV_ARGV"
@@ -232,7 +261,7 @@ _results() { jq '[.runs[].results[]] | length' "$SEC_OUTPUT_DIR/iac/iac.sarif"; 
   [ -f "$SEC_OUTPUT_DIR/iac/checkov.json" ]
   [ "$(yq -r '.version' "$SEC_OUTPUT_DIR/iac/iac.sarif")" = "2.1.0" ]
   [ "$(_status)" = "GREEN" ]
-  [ "$(yq -r '.resources_scanned' "$SEC_OUTPUT_DIR/iac/report.json")" -eq 5 ]   # 2 + 3, summed over the list
+  [ "$(yq -r '.resources_scanned' "$SEC_OUTPUT_DIR/iac/report.json")" -eq 6 ]   # 2 + 1 over the list, 3 in the charts
   [ "$(yq -r '.helm' "$SEC_OUTPUT_DIR/iac/report.json")" = "scanned" ]
   [[ "$output" == *"iac-scan clean"* ]]
   [[ "$output" != *'"check_type"'* ]]                                           # not the whole JSON
@@ -250,7 +279,7 @@ _results() { jq '[.runs[].results[]] | length' "$SEC_OUTPUT_DIR/iac/iac.sarif"; 
   for i in "${!words[@]}"; do [ "${words[$i]}" = "--skip-path" ] && patterns+=("${words[$((i + 1))]}"); done
   n=0
   for pat in "${patterns[@]}"; do
-    [[ "$pat" == *node_modules* || "$pat" == *git* ]] || continue     # the exclusion list has its own tests
+    [[ "$pat" == '/node_modules$' || "$pat" == '/\.git$' ]] || continue     # the exclusion list has its own tests
     n=$((n + 1))
     printf '%s\n' ./.git ./node_modules ./sub/node_modules | grep -Eq -- "$pat"
     printf '%s\n' /work/my-github-repo/deploy ./.github ./.gitignore ./deploy ./node_modules_x /srv/git/charts | _nomatch "$pat"
@@ -261,12 +290,12 @@ _results() { jq '[.runs[].results[]] | length' "$SEC_OUTPUT_DIR/iac/iac.sarif"; 
 @test "a finding (list JSON, checkov exits 1) is RED, written to the reports, exit 0 — advisory, not a gate" {
   SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
   _stub_checkov 1
-  export CHECKOV_URIS="deploy/x.yaml charts/c/templates/a.yaml"
+  export CHECKOV_URIS="deploy/x.yaml charts/my-app/templates/a.yaml"
   root="$(_repo)"
   run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
   [ "$status" -eq 0 ]
   [ "$(_status)" = "RED" ]
-  [ "$(yq -r '.resources_scanned' "$SEC_OUTPUT_DIR/iac/report.json")" -eq 5 ]
+  [ "$(yq -r '.resources_scanned' "$SEC_OUTPUT_DIR/iac/report.json")" -eq 6 ]
   [ "$(yq -r '.failed' "$SEC_OUTPUT_DIR/iac/report.json")" -eq 2 ]
   [ "$(_results)" -eq 2 ]
   [[ "$output" == *"advisory"* ]]
@@ -342,13 +371,16 @@ _results() { jq '[.runs[].results[]] | length' "$SEC_OUTPUT_DIR/iac/iac.sarif"; 
   SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
   root="$(_repo)"
   for mode in invalid empty newline; do
-    _stub_checkov 0
-    export CHECKOV_MODE="$mode"
-    run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
-    [ "$status" -eq 1 ]
-    [ "$(_status)" = "ERROR" ]
-    [ "$(yq -r '.resources_scanned' "$SEC_OUTPUT_DIR/iac/report.json")" = "0" ]
-    [ "$(_runs)" -eq 0 ]
+    for scan in CHECKOV_MODE CHART_MODE; do
+      _stub_checkov 0
+      unset CHECKOV_MODE CHART_MODE
+      export "$scan=$mode"
+      run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
+      [ "$status" -eq 1 ]
+      [ "$(_status)" = "ERROR" ]
+      [ "$(jq '.resources_scanned | type' "$SEC_OUTPUT_DIR/iac/report.json")" = '"number"' ]
+      [ "$(_runs)" -eq 0 ]
+    done
   done
 }
 
@@ -387,9 +419,10 @@ _results() { jq '[.runs[].results[]] | length' "$SEC_OUTPUT_DIR/iac/iac.sarif"; 
 @test "readable JSON but a missing or invalid SARIF is ERROR, never a silent empty upload" {
   SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
   root="$(_repo)"
-  for sarif in missing invalid; do
+  for sarif in CHECKOV_SARIF=missing CHECKOV_SARIF=invalid CHART_SARIF=missing CHART_SARIF=invalid; do
     _stub_checkov 1
-    export CHECKOV_URIS="deploy/x.yaml" CHECKOV_SARIF="$sarif"
+    unset CHECKOV_SARIF CHART_SARIF
+    export CHECKOV_URIS="deploy/x.yaml" CHART_URIS="0/app/templates/a.yaml" "${sarif?}"
     run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
     [ "$status" -eq 1 ]
     [ "$(_status)" = "ERROR" ]
@@ -418,7 +451,7 @@ _results() { jq '[.runs[].results[]] | length' "$SEC_OUTPUT_DIR/iac/iac.sarif"; 
 @test "suppressed results (a skipped check) are left out of the upload and counted" {
   SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
   _stub_checkov 1
-  export CHECKOV_URIS="deploy/x.yaml" CHECKOV_SUPPRESSED="deploy/x.yaml charts/c/templates/a.yaml"
+  export CHECKOV_URIS="deploy/x.yaml" CHECKOV_SUPPRESSED="deploy/x.yaml" CHART_SUPPRESSED="0/app/templates/a.yaml"
   root="$(_repo)"
   run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
   [ "$status" -eq 0 ]
@@ -432,133 +465,156 @@ _results() { jq '[.runs[].results[]] | length' "$SEC_OUTPUT_DIR/iac/iac.sarif"; 
   SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
   _stub_checkov 1
   root="$(_repo)"
-  export CHECKOV_URIS="deploy/x.yaml deploy/my%20pod.yaml deploy/a%40b%2Bc%281%29%5B2%5D.yaml deploy/%C3%A9.yaml tmpAb12/charts/c/templates/a.yaml ${root#/}/deploy/x.yaml tmpZz/nowhere/gone.yaml file:///etc/passwd ../outside.yaml gone.yaml"
+  good="deploy/x.yaml deploy/my%20pod.yaml deploy/a%40b%2Bc%281%29%5B2%5D.yaml deploy/%C3%A9.yaml"
+  export CHECKOV_URIS="$good tmpAb12/deploy/x.yaml ${root}/deploy/x.yaml file:///etc/passwd ../outside.yaml gone.yaml"
   run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
   [ "$status" -eq 0 ]
-  [ "$(_results)" -eq 6 ]
-  while IFS= read -r u; do
-    [[ "$u" != /* && "$u" != *://* && "$u" != *..* ]]
-    dec="$(printf '%b' "${u//%/\\x}")"
-    [ -f "$root/$dec" ]
-  done < <(jq -r '.runs[].results[].locations[].physicalLocation.artifactLocation.uri' "$SEC_OUTPUT_DIR/iac/iac.sarif")
-  jq -e '[.runs[].results[].locations[].physicalLocation.artifactLocation.uri] | index("deploy/my%20pod.yaml")' "$SEC_OUTPUT_DIR/iac/iac.sarif" >/dev/null
-  [ "$(yq -r '.dropped_results' "$SEC_OUTPUT_DIR/iac/report.json")" -eq 4 ]
-  [[ "$output" == *"dropped 4"* ]]                                  # logged, never silent
+  [ "$(_uris)" = "$(tr ' ' '\n' <<< "$good" | LC_ALL=C sort | paste -sd' ' -)" ]
+  [ "$(yq -r '.dropped_results' "$SEC_OUTPUT_DIR/iac/report.json")" -eq 5 ]
+  [[ "$output" == *"dropped 5"*"outside the tracked files"* ]]      # logged, never silent
 }
 
-@test "in a git work tree only tracked files count, a dependency chart that is not on disk is not matched to another chart, and a root below the repository gets repository-relative paths" {
+@test "in a git work tree only tracked files count, and a root below the repository gets repository-relative paths" {
   SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
   _stub_checkov 1
   top="$BATS_TEST_TMPDIR/top"
-  mkdir -p "$top/sub/charts/redis/templates" "$top/sub/deploy" "$top/sub/charts/app/templates"
-  for f in sub/charts/redis/templates/configmap.yaml sub/deploy/x.yaml sub/charts/app/templates/a.yaml; do printf '%s\n' "kind: Pod" > "$top/$f"; done
+  mkdir -p "$top/sub/deploy"
+  _chart "$top" sub/charts/app app
+  printf '%s\n' "kind: Pod" > "$top/sub/deploy/x.yaml"
   git -C "$top" init -q
   git -C "$top" add sub
   printf '%s\n' "kind: Pod" > "$top/sub/deploy/untracked.yaml"
-  export CHECKOV_URIS="charts/app/charts/redis/templates/configmap.yaml configmap.yaml deploy/untracked.yaml deploy/x.yaml tmpQ1/charts/app/templates/a.yaml"
+  export CHECKOV_URIS="configmap.yaml deploy/untracked.yaml deploy/x.yaml" CHART_URIS="0/app/templates/a.yaml|Pod.default.p"
   run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$top/sub"
   [ "$status" -eq 0 ]
-  [ "$(jq -r '[.runs[].results[].locations[0].physicalLocation.artifactLocation.uri] | sort | join(" ")' "$SEC_OUTPUT_DIR/iac/iac.sarif")" = "sub/charts/app/templates/a.yaml sub/deploy/x.yaml" ]
-  [ "$(yq -r '.dropped_results' "$SEC_OUTPUT_DIR/iac/report.json")" -eq 3 ]
+  [ "$(_uris)" = "sub/charts/app/templates/a.yaml sub/deploy/x.yaml" ]
+  jq -e '[.runs[].results[].message.text] | index("m Resources: Pod.default.p")' "$SEC_OUTPUT_DIR/iac/iac.sarif" >/dev/null
+  [ "$(yq -r '.dropped_results' "$SEC_OUTPUT_DIR/iac/report.json")" -eq 2 ]
 }
 
-@test "chart results: one result per rule and template file with the resources listed, line 1, no snippet; raw manifests keep their lines" {
+@test "a rendered file <number>/<chart name>/<path> is <chart directory>/<path>: dots, spaces, a name that ends like its directory, the root chart; a packed dependency is dropped and counted" {
+  SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
+  _stub_checkov 0
+  root="$(_repo_raw)"
+  _chart "$root" charts/app.v2 v2
+  _chart "$root" "charts/b c*" app
+  _chart "$root" charts/my-app app
+  touch "$root/charts/my-app/templates/my pod.yaml"
+  # the charts are numbered in the order of the file list (sorted)
+  export CHART_URIS="0/v2/templates/a.yaml 1/app/templates/a.yaml 2/app/templates/my%20pod.yaml|Pod.default.s 2/app/charts/redis/templates/a.yaml 2/app/templates/gone.yaml 9/app/templates/a.yaml x/app/templates/a.yaml"
+  run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
+  [ "$status" -eq 0 ]
+  [ "$(_status)" = "RED" ]
+  [ "$(_uris)" = "charts/app.v2/templates/a.yaml charts/b%20c%2A/templates/a.yaml charts/my-app/templates/my%20pod.yaml" ]
+  jq -e '[.runs[].results[].message.text] | index("m Resources: Pod.default.s")' "$SEC_OUTPUT_DIR/iac/iac.sarif" >/dev/null
+  [ "$(yq -r '.dropped_results' "$SEC_OUTPUT_DIR/iac/report.json")" -eq 4 ]
+  [[ "$output" == *"dropped 4"*"outside the tracked files"* ]]
+  root2="$BATS_TEST_TMPDIR/rootchart"
+  _chart "$root2" . top
+  export CHART_URIS="0/top/templates/b.yaml"
+  run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root2"
+  [ "$status" -eq 0 ]
+  [ "$(_uris)" = "templates/b.yaml" ]
+}
+
+@test "chart results: one result per rule and template file with the resources listed, line 1, no snippet; raw manifests keep their lines; one run, its rules once" {
   SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
   _stub_checkov 1
   export CHECKOV_URIS="deploy/x.yaml|Pod.default.raw"
-  export CHECKOV_HELM_URIS="tmpAb12/charts/c/templates/a.yaml|Service.default.zeta tmpAb12/charts/c/templates/a.yaml|Service.default.alpha tmpAb12/charts/c/templates/b.yaml|Service.default.other"
+  export CHART_URIS="0/app/templates/a.yaml|Service.default.zeta 0/app/templates/a.yaml|Service.default.alpha 0/app/templates/b.yaml|Service.default.other"
   root="$(_repo)"
   run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
   [ "$status" -eq 0 ]
   sarif="$SEC_OUTPUT_DIR/iac/iac.sarif"
   [ "$(_results)" -eq 3 ]                                           # raw + a.yaml (2 resources, grouped) + b.yaml
-  [ "$(jq -r '[.runs[].results[] | select(.locations[0].physicalLocation.artifactLocation.uri == "charts/c/templates/a.yaml")] | .[0].message.text' "$sarif")" = "m Resources: Service.default.alpha, Service.default.zeta" ]
+  [ "$(_runs)" -eq 1 ]
+  [ "$(jq -c '[.runs[0].tool.driver.rules[].id]' "$sarif")" = '["CKV_K8S_1"]' ]
+  [ "$(jq '[.. | objects | select(has("ruleIndex"))] | length' "$sarif")" -eq 0 ]
+  [ "$(jq -r '[.runs[].results[] | select(.locations[0].physicalLocation.artifactLocation.uri == "charts/my-app/templates/a.yaml")] | .[0].message.text' "$sarif")" = "m Resources: Service.default.alpha, Service.default.zeta" ]
   [ "$(jq -c '[.runs[].results[] | select(.locations[0].physicalLocation.artifactLocation.uri | startswith("charts/")) | .locations[0].physicalLocation.region]' "$sarif")" = '[{"startLine":1},{"startLine":1}]' ]
   [ "$(jq -c '[.runs[].results[] | select(.locations[0].physicalLocation.artifactLocation.uri == "deploy/x.yaml") | .locations[0].physicalLocation.region | [.startLine, .endLine, .snippet.text]][0]' "$sarif")" = '[3,9,"x"]' ]
 }
 
-@test "Helm 3: the wrapper's own pinned helm3 (TOOLS_DIR) wins over a helm 4 on PATH, and checkov sees it as helm" {
-  SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
-  _stub_checkov 0
-  _stub_helm v4.3.2
-  root="$(_repo)"
-  mkdir -p "$TOOLS_DIR/bin"
-  # shellcheck disable=SC2016
-  printf '#!/usr/bin/env bash\n[ "$1" = version ] && echo "v3.99.0+gpinned" && exit 0\nexit 1\n' > "$TOOLS_DIR/bin/helm3"
-  chmod +x "$TOOLS_DIR/bin/helm3"
-  run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
-  [ "$status" -eq 0 ]
-  grep -qF 'v3.99.0' "$CHECKOV_HELM_SEEN"
-  [ "$(_status)" = "GREEN" ]
-}
-
-@test "a .tools/bin/helm3 inside the scanned tree is never executed" {
+@test "Helm: the wrapper's own pinned helm (TOOLS_DIR) wins over the one on PATH, also as a relative path with a relative root" {
   SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
   _stub_checkov 0
   root="$(_repo)"
-  unset TOOLS_DIR
-  mkdir -p "$root/.tools/bin"
-  printf '#!/usr/bin/env bash\ntouch "%s/pwned"\necho v3.0.0\n' "$BATS_TEST_TMPDIR" > "$root/.tools/bin/helm3"
-  chmod +x "$root/.tools/bin/helm3"
-  run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
-  [ "$status" -eq 0 ]
-  [ ! -e "$BATS_TEST_TMPDIR/pwned" ]
-}
-
-@test "a relative root and a relative TOOLS_DIR still hand checkov the pinned helm" {
-  SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
-  _stub_checkov 0
-  _stub_helm v4.3.2
-  root="$(_repo)"
-  mkdir -p "$BATS_TEST_TMPDIR/rel/tools/bin"
-  # shellcheck disable=SC2016
-  printf '#!/usr/bin/env bash\n[ "$1" = version ] && echo "v3.88.0+grel" && exit 0\nexit 1\n' > "$BATS_TEST_TMPDIR/rel/tools/bin/helm3"
-  chmod +x "$BATS_TEST_TMPDIR/rel/tools/bin/helm3"
+  mkdir -p "$BATS_TEST_TMPDIR/rel"
+  _stub_helm "$BATS_TEST_TMPDIR/rel/tools/bin"
   cd "$BATS_TEST_TMPDIR/rel"
   ln -s "$root" repo
-  export TOOLS_DIR=./tools
-  run bash "$SCRIPT" "$SEC_OUTPUT_DIR" ./repo
+  TOOLS_DIR=./tools run bash "$SCRIPT" "$SEC_OUTPUT_DIR" ./repo
   [ "$status" -eq 0 ]
-  grep -qF "v3.88.0" "$CHECKOV_HELM_SEEN"
+  [ "$(_status)" = "GREEN" ]
+  grep -qF "tools/bin/helm template $(cd "$root" && pwd -P)/charts/my-app --output-dir " "$HELM_ARGV"
 }
 
-@test "Helm 3: a helm on PATH that reports v3 is used" {
+@test "a .tools/bin/helm inside the scanned tree is never executed" {
   SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
   _stub_checkov 0
-  _stub_helm v3.7.1
   root="$(_repo)"
-  run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
-  [ "$status" -eq 0 ]
-  grep -qF 'v3.7.1' "$CHECKOV_HELM_SEEN"
-}
-
-@test "Helm 3 missing or only helm 4, and a chart present: SKIPPED 'Helm 3 not available', no run uploaded, the rest counted in the log, exit 0" {
-  SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
-  root="$(_repo)"
-  for v in "" v4.3.2; do
-    _stub_checkov 1
-    _stub_helm "$v"
-    export CHECKOV_NO_HELM=1 CHECKOV_URIS="deploy/x.yaml"
-    run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
-    [ "$status" -eq 0 ]
-    [ "$(_status)" = "SKIPPED" ]
-    [ "$(yq -r '.helm' "$SEC_OUTPUT_DIR/iac/report.json")" = "unavailable" ]
-    [[ "$output" == *"Helm 3 not available, the chart was not scanned"* ]]
-    [[ "$output" == *"1 failed"* ]]
-    [ "$(_runs)" -eq 0 ]
+  mkdir -p "$root/.tools/bin"
+  printf '#!/usr/bin/env bash\ntouch "%s/pwned"\n' "$BATS_TEST_TMPDIR" > "$root/.tools/bin/helm"
+  chmod +x "$root/.tools/bin/helm"
+  cd "$root"
+  for tools in "" "$TOOLS_DIR"; do                          # unset: the wrapper's own repository
+    TOOLS_DIR="$tools" run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
+    [ ! -e "$BATS_TEST_TMPDIR/pwned" ]
   done
 }
 
-@test "a usable Helm 3 and a chart but no helm result is ERROR (a chart that did not render must not close its alerts)" {
+@test "no Helm and a chart: SKIPPED 'Helm not available, the charts were not scanned', no run uploaded, the rest counted in the log, exit 0" {
   SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
-  _stub_checkov 0
-  export CHECKOV_NO_HELM=1
   root="$(_repo)"
+  _stub_checkov 1
+  _no_helm
+  export CHECKOV_URIS="deploy/x.yaml"
+  run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
+  [ "$status" -eq 0 ]
+  [ "$(_status)" = "SKIPPED" ]
+  [ "$(yq -r '.helm' "$SEC_OUTPUT_DIR/iac/report.json")" = "unavailable" ]
+  [[ "$output" == *"Helm not available, the charts were not scanned"* ]]
+  [[ "$output" == *"1 failed"* ]]
+  [ ! -s "$CHART_ARGV" ]
+  [ "$(_runs)" -eq 0 ]
+}
+
+@test "a chart that fails to render is ERROR: named, with Helm's message and the way out, no run uploaded, even when another chart rendered" {
+  SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
+  _stub_checkov 1
+  root="$(_repo)"
+  _chart "$root" "infra/b oot" boot
+  export HELM_FAIL="app" CHECKOV_URIS="deploy/x.yaml"
   run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
   [ "$status" -eq 1 ]
   [ "$(_status)" = "ERROR" ]
-  [ "$(yq -r '.helm' "$SEC_OUTPUT_DIR/iac/report.json")" = "no-result" ]
+  [ "$(yq -r '.helm' "$SEC_OUTPUT_DIR/iac/report.json")" = "render-failed" ]
+  [[ "$output" == *"boom"*"charts/my-app"*"CK_SKIP_PATHS"* ]]
+  [ "$(grep -c . "$HELM_ARGV")" -eq 2 ]
   [ "$(_runs)" -eq 0 ]
+}
+
+@test "Helm's exit code decides, not its stderr: a chart that renders with a warning is scanned" {
+  SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
+  _stub_checkov 0
+  export HELM_WARN=1
+  root="$(_repo)"
+  run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
+  [ "$status" -eq 0 ]
+  [ "$(_status)" = "GREEN" ]
+  [ -s "$CHART_SEEN" ]
+}
+
+@test "the rendered charts are in a private directory that is removed" {
+  SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
+  _stub_checkov 0
+  root="$(_repo)"
+  mkdir "$BATS_TEST_TMPDIR/tmp"
+  for fail in "" app; do
+    HELM_FAIL="$fail" TMPDIR="$BATS_TEST_TMPDIR/tmp" run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
+    [ -z "$(ls -A "$BATS_TEST_TMPDIR/tmp")" ]
+  done
+  grep -qF -- "--output-dir $BATS_TEST_TMPDIR/tmp/" "$HELM_ARGV"
 }
 
 @test "files left by an older run (checkov.json as a directory, a stale report) do not break the next run" {
@@ -579,11 +635,12 @@ _results() { jq '[.runs[].results[]] | length' "$SEC_OUTPUT_DIR/iac/iac.sarif"; 
   _stub_checkov 0
   root="$(_repo)"
   mkdir -p "$SEC_OUTPUT_DIR/iac"
-  for f in report.json iac.sarif iac.sarif.json checkov.json; do printf '%s\n' "keep" > "$SEC_OUTPUT_DIR/iac/$f"; done
+  for f in report.json iac.sarif iac.sarif.json checkov.json iac-charts.sarif.json checkov-charts.json; do printf '%s\n' "keep" > "$SEC_OUTPUT_DIR/iac/$f"; done
   DRY_RUN=true run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
   [ "$status" -eq 0 ]
   [ ! -s "$CHECKOV_ARGV" ]
-  for f in report.json iac.sarif iac.sarif.json checkov.json; do [ "$(<"$SEC_OUTPUT_DIR/iac/$f")" = "keep" ]; done
+  [ ! -s "$HELM_ARGV" ]
+  for f in report.json iac.sarif iac.sarif.json checkov.json iac-charts.sarif.json checkov-charts.json; do [ "$(<"$SEC_OUTPUT_DIR/iac/$f")" = "keep" ]; done
 }
 
 @test "an output directory with a comma is refused (Checkov's file list is comma-separated)" {
@@ -608,142 +665,159 @@ _results() { jq '[.runs[].results[]] | length' "$SEC_OUTPUT_DIR/iac/iac.sarif"; 
 
 # _exclusions KIND — the ids or path regexes of CK_SKIP_PATHS / CK_SKIP_CHECKS in the script, one per line
 # (so an adopter who deletes or adds an entry keeps a green suite).
-_exclusions() {
-  awk -v k="$1" '$0 ~ "^CK_SKIP_" k "=\\(" {on=1; next} on && /^\)/ {on=0} on' "$SCRIPT" | sed -E "s/^[[:space:]]*['\"]//; s/\|.*//"
+_exclusions() { _entries "$1" | sed -E "s/^[[:space:]]*['\"]//; s/\|.*//"; }
+_entries() { awk -v k="$1" '$0 ~ "^CK_SKIP_" k "=\\(" {on=1; next} on && /^\)/ {on=0} on' "${2:-$SCRIPT}" | grep -E '^[[:space:]]*[^[:space:]#]' || true; }
+
+# _edit SED... — a copy of the script with its lists edited, run instead of the real one.
+_edit() {
+  local dir="$BATS_TEST_TMPDIR/copy/infra/security"
+  mkdir -p "$dir/local"
+  cp "$(dirname "$BATS_TEST_DIRNAME")"/../_helpers.sh "$(dirname "$BATS_TEST_DIRNAME")"/../config.yaml "$dir/"
+  sed "$@" "$(dirname "$BATS_TEST_DIRNAME")/scan-iac.sh" > "$dir/local/scan-iac.sh"
+  SCRIPT="$dir/local/scan-iac.sh"
 }
+# _empty KIND — the sed script that empties a list.
+_empty() { printf '/^CK_SKIP_%s=(/,/^)/{//!d}' "$1"; }
 
 @test "every entry of the exclusion lists is passed to checkov, and carries a reason; the lists can change without breaking the suite" {
   SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
-  _stub_checkov 0
   root="$(_repo)"
-  run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
-  [ "$status" -eq 0 ]
-  while IFS= read -r re; do
-    [ -n "$re" ] || continue
-    grep -qF -- "--skip-path $re" "$CHECKOV_ARGV"
-    [[ "$re" == ^*\$ ]]                                   # anchored on both sides
-  done < <(_exclusions PATHS)
-  ids="$(_exclusions CHECKS | paste -sd, -)"
-  if [ -n "$ids" ]; then grep -qF -- "--skip-check $ids " "$CHECKOV_ARGV"; else _nomatch -- '--skip-check' < "$CHECKOV_ARGV"; fi
-  # every entry of both lists is "<path regex or check id>|<reason>" with a real reason
-  entries="$(awk '/^CK_SKIP_(PATHS|CHECKS)=\(/{on=1;next} on&&/^\)/{on=0} on' "$SCRIPT")"
-  while IFS= read -r line; do
-    [ -n "$line" ] || continue
-    [[ "$line" =~ ^[[:space:]]+[\"\']([^|]+)\|(.{20,})[\"\']$ ]]
-  done <<< "$entries"
-}
-
-@test "the fixtures path entry matches only the repository's own directory, and CKV_K8S_43 is not skipped (a tag-only image elsewhere stays reported)" {
-  SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
-  _stub_checkov 0
-  root="$(_repo)"
-  run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
-  [ "$status" -eq 0 ]
-  while IFS= read -r re; do
-    [[ "$re" == *deploy/policies/tests* ]] || continue
-    printf '%s\n' ./deploy/policies/tests | grep -Eq -- "$re"
-    printf '%s\n' ./services/a/deploy/policies/tests ./deploy/policies ./deploy/policies/tests-extra ./deploy/cloudflared | _nomatch "$re"
-  done < <(_exclusions PATHS)
-  # Checkov 3.2.341 ignores a path-scoped check skip (CKV_K8S_43:<regex>) in both the kubernetes and
-  # the helm runner, so the check cannot be limited to the repository's own images: it is not skipped.
-  _nomatch CKV_K8S_43 < "$CHECKOV_ARGV"
-}
-
-# _repo_two — two charts, neither at the root: charts/main (directory = chart name) and infra/boot
-# (chart name k8s-boot: Checkov names its files infra/boot/k8s-boot/templates/...).
-_repo_two() {
-  local root="$BATS_TEST_TMPDIR/repo-two"
-  mkdir -p "$root/charts/main/templates" "$root/infra/boot/templates" "$BATS_TEST_TMPDIR/out"
-  printf '%s\n' "apiVersion: v2" "name: main" "version: 0.1.0" > "$root/charts/main/Chart.yaml"
-  printf '%s\n' "apiVersion: v2" "name: k8s-boot" "version: 0.1.0" > "$root/infra/boot/Chart.yaml"
-  printf '%s\n' "kind: Pod" > "$root/charts/main/templates/a.yaml"
-  printf '%s\n' "kind: Pod" > "$root/infra/boot/templates/a.yaml"
-  printf '%s' "$root"
-}
-
-@test "two charts: a chart without helm records is ERROR and named, even when the other chart rendered" {
-  SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
-  _stub_checkov 1
-  export CHECKOV_HELM_DIRS="infra/boot/k8s-boot" CHECKOV_URIS="charts/main/templates/a.yaml"
-  root="$(_repo_two)"
-  run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
-  [ "$status" -eq 1 ]
-  [ "$(_status)" = "ERROR" ]
-  [ "$(yq -r '.helm' "$SEC_OUTPUT_DIR/iac/report.json")" = "no-result" ]
-  [[ "$output" == *"charts/main"* ]]
-  [ "$(_runs)" -eq 0 ]
-}
-
-@test "two charts: records under both (Checkov's name form infra/boot/k8s-boot/templates included) are scanned, and the name form maps to the template file" {
-  SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
-  _stub_checkov 1
-  export CHECKOV_HELM_DIRS="charts/main infra/boot/k8s-boot"
-  export CHECKOV_HELM_URIS="tmpQ/infra/boot/k8s-boot/templates/a.yaml|Role.default.r"
-  root="$(_repo_two)"
-  run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
-  [ "$status" -eq 0 ]
-  [ "$(yq -r '.helm' "$SEC_OUTPUT_DIR/iac/report.json")" = "scanned" ]
-  [ "$(_status)" = "RED" ]
-  [ "$(jq -r '[.runs[].results[].locations[0].physicalLocation.artifactLocation.uri] | join(" ")' "$SEC_OUTPUT_DIR/iac/iac.sarif")" = "infra/boot/templates/a.yaml" ]
-}
-
-@test "charts Checkov never walks or renders are not required: hidden, skipped, library, and nested in another chart" {
-  SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
-  root="$(_repo_raw)"
-  mkdir -p "$root/.tools/opt/k/templates" "$root/charts/lib" "$root/deploy/policies/tests/chart" "$root/node_modules/x"
-  printf '%s\n' "name: hidden" > "$root/.tools/opt/k/Chart.yaml"
-  printf '%s\n' "name: lib" "type: library" > "$root/charts/lib/Chart.yaml"
-  printf '%s\n' "name: skipped" > "$root/deploy/policies/tests/chart/Chart.yaml"
-  printf '%s\n' "name: vendored" > "$root/node_modules/x/Chart.yaml"
-  for hv in "" v4.3.2; do
+  for edit in "" "$(_empty PATHS)" "$(_empty CHECKS)" "/^CK_SKIP_CHECKS=(/a\\  \"CKV_K8S_43|a reason that is long enough\""; do
     _stub_checkov 0
-    _stub_helm "$hv"                                       # no Helm 3 at all: nothing needs it
-    export CHECKOV_MODE=object
+    _edit "$edit"
     run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
     [ "$status" -eq 0 ]
-    [ "$(_status)" = "GREEN" ]
-    [ "$(yq -r '.helm' "$SEC_OUTPUT_DIR/iac/report.json")" = "none" ]
+    while IFS= read -r re; do
+      [ -z "$re" ] || grep -qF -- "--skip-path $re " "$CHECKOV_ARGV"
+    done < <(_exclusions PATHS)
+    ids="$(_exclusions CHECKS | paste -sd, -)"
+    for argv in "$CHECKOV_ARGV" "$CHART_ARGV"; do
+      [ "$(grep -o -- '--skip-check [^ ]*' "$argv" || true)" = "${ids:+--skip-check $ids}" ]
+    done
+    # every entry of both lists is "<path regex or check id>|<reason>" with a real reason
+    while IFS= read -r line; do
+      [ -z "$line" ] || [[ "$line" =~ ^[[:space:]]+[\"\']([^|]+)\|(.{20,})[\"\']$ ]]
+    done < <(_entries PATHS; _entries CHECKS)
   done
 }
 
-@test "a chart nested in another chart's charts/ folder is rendered by its parent: only the parent needs records" {
+@test "a path entry leaves out a chart, and the files of a rendered chart by their repository path, never by the rendered one" {
   SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
+  root="$(_repo)"
+  _chart "$root" deploy/skipped/chart skipped
+  # \d and the lookahead: the regexes are Python's, as in Checkov
+  _edit -e "$(_empty PATHS)" -e '/^CK_SKIP_PATHS=(/a\  "^\\./deploy/skip\\w+$|a reason that is long enough"\n  "^\\./charts/my-app/templates/(?!a)[a-z]\\.yaml$|a reason that is long enough"\n  "^\\./\\d+/app|a rendered path must not match"'
   _stub_checkov 0
-  export CHECKOV_HELM_DIRS="charts/main"
-  root="$(_repo_two)"
-  rm -rf "$root/infra"
-  mkdir -p "$root/charts/main/charts/sub/templates"
-  printf '%s\n' "name: sub" > "$root/charts/main/charts/sub/Chart.yaml"
   run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
   [ "$status" -eq 0 ]
-  [ "$(yq -r '.helm' "$SEC_OUTPUT_DIR/iac/report.json")" = "scanned" ]
+  [ "$(grep -c . "$HELM_ARGV")" -eq 1 ]
+  grep -qF charts/my-app "$HELM_ARGV"
+  [ "$(<"$CHART_SEEN")" = ./0/app/templates/a.yaml ]
+  _nomatch '--skip-path' < "$CHART_ARGV"
+}
+
+@test "the path entries match only the repository's own directory" {
+  while IFS= read -r re; do
+    [[ "$re" == *deploy/policies/tests* ]] || continue
+    python3 -c 'import re, sys; r = re.compile(sys.argv[1]); sys.exit(not r.search(sys.argv[2]) or any(map(r.search, sys.argv[3:])))' "$re" \
+      ./deploy/policies/tests ./services/a/deploy/policies/tests ./deploy/policies ./deploy/policies/tests-extra ./deploy/cloudflared
+  done < <(_exclusions PATHS)
+}
+
+@test "charts that are not rendered on their own need no Helm: hidden, skipped, library, node_modules, and only those" {
+  SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
+  root="$(_repo_raw)"
+  _chart "$root" .tools/opt/k hidden
+  _chart "$root" charts/lib lib library
+  _chart "$root" node_modules/x vendored
+  _stub_checkov 0
+  export CHECKOV_MODE=object
+  run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
+  [ "$status" -eq 0 ]
+  [ ! -s "$HELM_ARGV" ]
+  [ ! -s "$CHART_ARGV" ]
+  _no_helm
+  run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
+  [ "$status" -eq 0 ]
+  [ "$(_status)" = "GREEN" ]
+  [ "$(yq -r '.helm' "$SEC_OUTPUT_DIR/iac/report.json")" = "none" ]
+}
+
+@test "a chart nested in another chart's charts/ folder is rendered by its parent only" {
+  SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
+  _stub_checkov 0
+  root="$(_repo)"
+  _chart "$root" charts/my-app/charts/sub sub
+  run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
+  [ "$status" -eq 0 ]
+  [ "$(grep -c . "$HELM_ARGV")" -eq 1 ]
 }
 
 @test "in a git work tree only tracked charts count" {
   SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
   _stub_checkov 0
-  export CHECKOV_HELM_DIRS="charts/main"
-  root="$(_repo_two)"
+  root="$(_repo)"
+  _chart "$root" infra/boot boot
   git -C "$root" init -q
   git -C "$root" add charts
   run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
-  [ "$status" -eq 0 ]                                      # infra/boot is untracked: not required
-  [ "$(yq -r '.helm' "$SEC_OUTPUT_DIR/iac/report.json")" = "scanned" ]
+  [ "$status" -eq 0 ]
+  [ "$(grep -c . "$HELM_ARGV")" -eq 1 ]
+  grep -qF charts/my-app "$HELM_ARGV"
 }
 
-@test "RED needs a SARIF that agrees with the JSON: no results, no runs, or everything dropped is ERROR and uploads no run" {
+@test "each scan is judged on its own: a crash, exit 1 without a failed check, or only parse errors in the chart scan is ERROR although the repository scan is fine" {
   SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
   root="$(_repo)"
-  for kind in empty noruns ok; do
+  for knob in "CHART_EXIT=139" "CHART_EXIT=1" "CHART_MODE=flat CHART_PARSE=1"; do
     _stub_checkov 1
-    export CHECKOV_URIS="deploy/x.yaml deploy/x.yaml deploy/x.yaml deploy/x.yaml deploy/x.yaml" CHECKOV_SARIF="$kind"
-    [ "$kind" != ok ] || export CHECKOV_URIS="nowhere/a.yaml nowhere/b.yaml nowhere/c.yaml nowhere/d.yaml nowhere/e.yaml"
+    unset CHART_EXIT CHART_MODE CHART_PARSE
+    # shellcheck disable=SC2086,SC2163
+    export CHECKOV_URIS="deploy/x.yaml" $knob
+    run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
+    [ "$status" -eq 1 ]
+    [ "$(_status)" = "ERROR" ]
+    [ "$(_runs)" -eq 0 ]
+  done
+}
+
+@test "a chart with nothing to check is not an error, and one that renders nothing neither" {
+  SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
+  _stub_checkov 0
+  export CHART_MODE=flat
+  root="$(_repo)"
+  run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
+  [ "$status" -eq 0 ]
+  [ "$(_status)" = "GREEN" ]
+  [ "$(_runs)" -eq 1 ]
+}
+
+@test "RED needs a SARIF that agrees with the JSON, scan by scan: no results or no runs is ERROR and uploads no run" {
+  SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
+  root="$(_repo)"
+  for kind in CHECKOV_SARIF=empty CHECKOV_SARIF=noruns CHART_SARIF=empty CHART_SARIF=noruns; do
+    _stub_checkov 1
+    unset CHECKOV_SARIF CHART_SARIF
+    export CHECKOV_URIS="deploy/x.yaml deploy/x.yaml" CHART_URIS="0/app/templates/a.yaml" "${kind?}"
     run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
     [ "$status" -eq 1 ]
     [ "$(_status)" = "ERROR" ]
     [ "$(_runs)" -eq 0 ]
     [[ "$output" == *"disagrees"* ]]
   done
+}
+
+@test "RED with every result outside the tracked files is ERROR, uploads no run, and the message says so" {
+  SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
+  root="$(_repo)"
+  _stub_checkov 1
+  export CHECKOV_URIS="nowhere/a.yaml nowhere/b.yaml"
+  run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
+  [ "$status" -eq 1 ]
+  [ "$(_status)" = "ERROR" ]
+  [ "$(_runs)" -eq 0 ]
+  [[ "$output" == *"all 2 result(s) are outside the tracked files"* ]]
+  [[ "$output" != *"disagrees"* ]]
 }
 
 @test "a dry run on a root without manifests touches no report" {

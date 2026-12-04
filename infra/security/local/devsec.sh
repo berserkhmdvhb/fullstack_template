@@ -804,10 +804,9 @@ cmd_iac() {
   _bootstrap
   _prep_scan_env
   # Canonical command (editable scan-iac.sh): Checkov directory scan over the repo
-  # tree, multi-framework (terraform / cloudformation / kubernetes / helm), SARIF +
-  # JSON.
-  _show_run checkov -d . --framework terraform cloudformation kubernetes helm \
-    "(-o sarif -o json --output-file-path <sarif>,<json>)"
+  # tree, then over the charts rendered by `helm template`, SARIF + JSON.
+  _show_run checkov -d . --framework terraform cloudformation kubernetes \
+    "(-o sarif -o json --output-file-path <sarif>,<json>; then --framework kubernetes over the rendered charts)"
   local rc=0
   _invoke_ci bash "$IAC_SCAN_SH" "$SEC_OUTPUT_DIR" "$REPO_ROOT" || rc=$?
   return "$rc"

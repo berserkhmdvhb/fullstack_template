@@ -143,17 +143,20 @@ def test_advisory_wrappers_are_the_single_source() -> None:
     assert not re.search(r"pip install (?!.*--require-hashes)\S*audit", pip_audit)
 
 
-def test_checkov_leg_installs_the_pinned_helm_3() -> None:
-    """Checkov renders a chart only with a Helm 3 named helm; the leg installs the pinned one."""
+def test_checkov_leg_installs_the_pinned_helm() -> None:
+    """The wrapper renders the charts with `helm`: the link tools.sh makes for the default major."""
+    pins = (REPO / "tools" / "pins.tsv").read_text(encoding="utf-8")
+    default = re.search(r"^#default-helm: *(\d+)$", pins, re.MULTILINE)
+    assert default, "tools/pins.tsv names no default Helm"
     job = _jobs()["advisory"]
     install = next(s for s in job["steps"] if s.get("name") == "Install the pinned tools")
     case = re.search(r"checkov\)\s*([^;]*);;", install["run"])
     assert case, "the install step has no checkov case"
-    assert "scripts/tools.sh install helm3" in case[1]
+    assert f"scripts/tools.sh install helm{default[1]}" in case[1]
     # that leg only: no other case, and no other job, installs it
-    assert install["run"].count("install helm3") == 1
+    assert install["run"].count("install helm") == 1
     assert all(
-        "install helm3" not in str(st.get("run", ""))
+        "install helm" not in str(st.get("run", ""))
         for name, j in _jobs().items()
         for st in j.get("steps", [])
         if name != "advisory"
