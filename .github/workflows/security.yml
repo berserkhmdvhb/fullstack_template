@@ -243,6 +243,7 @@ jobs:
           case "$TOOL_ID" in
             osv) bash infra/security/tools-install.sh osv-scanner "$(yq -r '.tools.osv-scanner' infra/security/config.yaml)" "${RUNNER_TEMP}/bin" ;;
             kubescape) bash infra/security/tools-install.sh kubescape "$(yq -r '.tools.kubescape' infra/security/config.yaml)" "${RUNNER_TEMP}/bin" ;;
+            checkov) scripts/tools.sh install helm4 ;;  # the wrapper renders the charts with `helm` (the default major's link)
             guarddog) sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends libyara-dev libgit2-dev build-essential ;;
           esac
       - name: Scan

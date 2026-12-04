@@ -12,6 +12,7 @@ All notable changes to this project, following [Keep a Changelog](https://keepac
 ### Upgrading
 
 - **Before taking this, give `CHANGELOG.md` a `## [<version>]` heading for your `.release-please-manifest.json` version.** A new test fails without it (`0.0.0`, an adopted copy's reset manifest, is exempt), and it needs the file to exist. Add the heading for the manifest's version by hand (in an adopted copy, remove the template's version sections first); later releases follow [Creating a Release](./wiki/releasing.md#2-cut-the-changelog), step 2.
+- **The `checkov` leg can now fail the run, and it opens code scanning alerts.** A Checkov tool error fails the leg and, through `security`, `CI OK`; before, the leg read it as "0 resources, skipped" (so a broken scan stayed green). The first accepted run opens an alert per remaining failed check (20 on this template, after the exclusions in `scan-iac.sh`). If the leg fails on your runner, read its log: the cause is printed. A chart must render with its default values and without a download: commit its dependencies under its `charts/` folder, or leave it out with a `CK_SKIP_PATHS` entry and a reason. Add nothing to your workflows: the leg installs Helm itself; on a laptop, `infra/security/local/scan-iac.sh` needs the default Helm (`scripts/tools.sh install`) to scan the charts.
 
 ### Changed
 
@@ -19,6 +20,7 @@ All notable changes to this project, following [Keep a Changelog](https://keepac
 
 ### Fixed
 
+- **The Checkov leg now reports what Checkov found.** It passed `--output-file-path` twice and read a list as an empty result, so the run said "0 resources, skipped" while Checkov had found misconfigurations. The wrapper now scans the repository, renders each chart itself and scans the result, reports RED for failed checks, and treats anything unexpected as a tool error; the exclusions are one list with a reason per entry in `scan-iac.sh`. The states, what is uploaded and how to change the exclusions are in [CI/CD](./wiki/ci-cd.md#advisory-vs-blocking); take the Upgrading step above.
 - **ZAP findings now reach code scanning.** Every upload was refused because the SARIF named the tested URL as the file, and code scanning accepts only repository files. Each rule now has one result that points at `infra/security/config.yaml`, with the tested addresses in the message. The first accepted run opens alerts for the existing ZAP findings. Nothing to do when adopting.
 - **A refused upload is reported as refused.** The follow-up step said "code scanning is not available" for any failure. It now tells a refused or unprocessed file (an error line, and a failed run for DAST only) from an upload that was not possible (the warning, as before) ([CI/CD](./wiki/ci-cd.md)). Nothing to do when adopting.
 - **A label change on a merged pull request no longer cancels main's CI run.** CI now keys its concurrency group on the pull request number, and runs no job for a pull request that is already merged into the default branch ([CI/CD](./wiki/ci-cd.md)). Nothing to do when adopting.
