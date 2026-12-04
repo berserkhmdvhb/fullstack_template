@@ -30,7 +30,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # jq is on PATH for the allow-list check below only: a read-only job changes no PATH for later steps.
+      # Installed so any repository script this job runs gets the pinned jq; only the allow-list step puts it on PATH (a read-only job changes no PATH for later steps).
       - name: Install the pinned jq
         run: scripts/tools.sh install jq
       # The read-only job token only lifts the GitHub API rate limit (release-asset digests); it is sent nowhere else.

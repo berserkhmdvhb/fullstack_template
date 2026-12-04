@@ -327,7 +327,7 @@ Pull requests and tags restore caches and never save them, so a pull request can
 
 `infra/security/check-ci-hardening.sh` (run by the `workflows` job) fails when a workflow regresses on these rules.
 
-jq is pinned like the other dev tools because jq releases differ in the syntax they accept: a filter that one release runs can be a syntax error in another. Every job that runs jq, directly or through a repository script, installs it with `scripts/tools.sh install jq` and puts `.tools/bin` first on `PATH`, and `tests/scripts/jq-pin.bats` fails in CI when the jq on `PATH` is not the pinned one.
+jq is pinned like the other dev tools because jq releases differ in the syntax they accept: a filter that one release runs can be a syntax error in another. Every job that runs jq, directly or through a repository script, installs it with `scripts/tools.sh install jq` and puts `.tools/bin` first on `PATH`, and `tests/scripts/jq-pin.bats` fails in CI when the jq on `PATH` is not the pinned one. `gh ... --jq` uses gh's built-in jq engine, not the pinned jq, so it is outside the pin.
 
 ---
 

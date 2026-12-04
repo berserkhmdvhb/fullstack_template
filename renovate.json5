@@ -457,7 +457,7 @@
       "matchManagers": ["mise"],
       "matchFileNames": ["mise.toml"],
       "matchDepNames": ["aqua:jqlang/jq"],
-      "extractVersion": "^jq-(?<version>[0-9].*)$"
+      "extractVersion": "^jq-(?<version>\\d+\\.\\d+(?:\\.\\d+)?)$"
     },
     {
       // Last, so it overrides the per-dependency-type types that config:recommended's presets set.
