@@ -1,5 +1,5 @@
 # your-service-name — adaptable service template (see wiki/getting-started.md)
-"""The in-cluster database Pod has no POSTGRES_USER/POSTGRES_DB/POSTGRES_PASSWORD in its environment.
+"""The in-cluster database Pod has no POSTGRES_USER, POSTGRES_DB or POSTGRES_PASSWORD in its env.
 
 The chart gives it POSTGRES_*_FILE paths instead, so a runbook, guide or script that expands
 $POSTGRES_USER, $POSTGRES_DB or $POSTGRES_PASSWORD inside the Pod (kubectl exec ... sh -c '...')

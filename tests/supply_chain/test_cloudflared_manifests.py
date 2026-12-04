@@ -83,7 +83,7 @@ def test_the_token_is_a_file_from_the_secret_the_external_secret_writes() -> Non
     source = volume["secret"]
     assert source["secretName"] == external["spec"]["target"]["name"]
     assert source["items"] == [{"key": external["spec"]["data"][0]["secretKey"], "path": "token"}]
-    assert source["defaultMode"] == 0o440
+    assert source["defaultMode"] == 0o440  # noqa: PLR2004
     # The mode is group-readable only, so the Pod's group must be the container's.
     context = pod["securityContext"]
     assert context["fsGroup"] == context["runAsGroup"]

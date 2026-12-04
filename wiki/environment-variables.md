@@ -48,6 +48,12 @@ Every variable the Python backend reads is declared once, in `Settings`
 (`src/your_service_name/backend/settings.py`), and validated at startup: an invalid value stops
 the backend with one error naming each problem. Names are case-sensitive.
 
+`SECRETS_DIR` is not a setting: it says where settings come from. When it is set, each setting
+is also read from the file of its name in that directory (a mounted Secret, one file per key;
+the Helm chart mounts the app Secret at `/run/secrets/app`). A real environment variable still
+wins over a file. A path that is not a directory stops the backend at startup, so a deploy that
+mounted nothing cannot fall back to SQLite. Unset, nothing changes.
+
 `ENV` selects the deployment environment. When it is `production` (or `prod`, case-insensitive) the
 rules in the last column are enforced at startup, and a violation stops the backend. Any other value
 leaves them off, and an unset `ENV` is `dev`. The chart's production values set `ENV=production`, so
@@ -112,6 +118,11 @@ believes when it resolves the client IP; the model is in [Client IP](security.md
 | `JWKS_MAX_STALE_SECONDS` | int | `86400` | OIDC and Cloudflare Access modes: when a refresh fails, keep serving the last good keys for up to this long; after that requests get a 503. | — |
 | `DATABASE_URL` | secret | (secret) | Async SQLAlchemy database URL. Unset falls back to SQLite (SQLITE_PATH). | Required, and not SQLite. |
 | `TEST_DATABASE_URL` | secret | (secret) | Test-only: database URL that takes precedence over DATABASE_URL. | Refused when set: it is test-only and would take precedence. |
+| `DB_HOST` | str | (unset) | Database host. When set and neither TEST_DATABASE_URL nor DATABASE_URL is, the URL is built as `postgresql+asyncpg` from DB_HOST, DB_PORT, DB_NAME, DB_USER and DB_PASSWORD (escaped, so any password works). | — |
+| `DB_PORT` | int | (unset) | Database port, for DB_HOST. | — |
+| `DB_NAME` | str | (unset) | Database name, for DB_HOST. | — |
+| `DB_USER` | str | (unset) | Database user, for DB_HOST. | — |
+| `DB_PASSWORD` | secret | (secret) | Database password, for DB_HOST; unset builds a URL without one (Cloud SQL IAM authentication). | — |
 | `SQLITE_PATH` | str | `data/items.db` | SQLite fallback file, relative to the project root. | Ignored: SQLite is refused. |
 | `DB_POOL_SIZE` | int | `10` | PostgreSQL connection pool size; a non-positive or invalid value falls back to the default. | — |
 | `DB_MAX_OVERFLOW` | int | `20` | PostgreSQL pool overflow; a non-positive or invalid value falls back to the default. | — |

@@ -69,9 +69,8 @@ def _resolve_database_url(explicit_url: str | None = None) -> str:
         return explicit_url
 
     settings = Settings()
-    for secret in (settings.DATABASE_URL, settings.TEST_DATABASE_URL):
-        if secret is not None:
-            return secret.get_secret_value()
+    if url := settings.database_url:
+        return url
 
     # Fallback to SQLite — single source with engine.py / run_migrations.py (C2).
     root = project_root(Path(__file__))
