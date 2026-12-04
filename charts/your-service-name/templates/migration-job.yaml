@@ -18,8 +18,8 @@
 
    The Job takes no env from the app ConfigMap: its database settings are an explicit list (DB_HOST,
    DB_PORT, DB_NAME, DB_SSLMODE, the two timeouts, DB_SSLROOTCERT) rendered from the same values and
-   helpers the ConfigMap uses, plus DB_USER and DB_PASSWORD from the APP secret (whichever source
-   holds it) in the Job's own namespace. Referencing the db-namespace secret here stranded the init
+   helpers the ConfigMap uses, plus DB_USER and DB_PASSWORD as files of the APP secret (whichever
+   source holds it) in the Job's own namespace, mounted at SECRETS_DIR (no secret in the env). Referencing the db-namespace secret here stranded the init
    container in CreateContainerConfigError.
 
    With cloudSqlProxy.enabled the Auth Proxy is a native sidecar init container (restartPolicy:
@@ -79,14 +79,12 @@ spec:
               echo "PostgreSQL is ready."
           env:
             - name: DB_USER_FILE
-              value: /run/secrets/db/DB_USER
+              value: {{ include "chart.appSecretsDir" . }}/DB_USER
             {{- include "chart.dbEnv" . | nindent 12 }}
           volumeMounts:
             - name: tmp
               mountPath: /tmp
-            - name: db-user
-              mountPath: /run/secrets/db
-              readOnly: true
+            {{- include "chart.appSecretVolumeMount" . | nindent 12 }}
           resources:
 {{- include "chart.resources" .Values.resources.waitForDb | nindent 12 }}
           securityContext:
@@ -98,8 +96,9 @@ spec:
         - name: migrate
           image: {{ include "chart.image" (dict "image" .Values.images.backend) }}
           imagePullPolicy: {{ .Values.imagePullPolicy }}
-          # No shell in the image: Kubernetes expands $(VAR) from the env below, which comes from
-          # values and the app Secret, never from the app ConfigMap (the runner reads only these).
+          # The database host, port and name come from the env below (values, never the app
+          # ConfigMap); the user and password are files under SECRETS_DIR, from which the settings
+          # build the database URL.
           command:
             - /usr/bin/tini
             - --
@@ -107,11 +106,10 @@ spec:
             - -m
             - your_service_name.backend.db.run_migrations
           env:
-            {{- include "chart.dbSecretEnv" . | nindent 12 }}
             {{- include "chart.dbEnv" . | nindent 12 }}
             {{- include "chart.dbOptionalEnv" . | nindent 12 }}
-            - name: DATABASE_URL
-              value: {{ include "chart.databaseURL" . | quote }}
+            - name: SECRETS_DIR
+              value: {{ include "chart.appSecretsDir" . }}
             {{- include "chart.dbCaEnv" . | nindent 12 }}
             {{- /* Test-only (tests.migration): only with tests.enabled, which production refuses. */}}
             {{- if .Values.tests.enabled }}
@@ -129,6 +127,7 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            {{- include "chart.appSecretVolumeMount" . | nindent 12 }}
             {{- include "chart.dbCaVolumeMount" . | nindent 12 }}
           resources:
 {{- include "chart.resources" .Values.resources.migration | nindent 12 }}
@@ -142,11 +141,7 @@ spec:
           emptyDir:
             medium: Memory
             sizeLimit: 128Mi
-        # The user the wait step names, from the app Secret as a file (read through the Pod's fsGroup).
-        - name: db-user
-          secret:
-            secretName: {{ include "chart.secretName" . }}
-            defaultMode: 0440
-            items:
-              - {key: DB_USER, path: DB_USER}
+        # The app Secret as files: the wait step reads DB_USER, migrate reads its settings (read through
+        # the Pod's fsGroup).
+        {{- include "chart.appSecretVolume" . | nindent 8 }}
         {{- include "chart.dbCaVolume" . | nindent 8 }}

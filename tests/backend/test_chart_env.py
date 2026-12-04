@@ -14,8 +14,8 @@ from tests.backend.test_chart_request_limits import rendered_config
 from your_service_name.backend.settings import Settings
 
 CHART = Path(__file__).resolve().parents[2] / "charts" / "your-service-name"
-# The chart assembles DATABASE_URL for the backend (templates/_helpers.tpl); any Postgres URL
-# stands in for it here. Obviously fake.
+# The backend builds its URL from DB_HOST/DB_PORT/DB_NAME (ConfigMap) and the user and password
+# files (the mounted app Secret); any Postgres URL stands in for it here. Obviously fake.
 CHART_DATABASE_URL = "postgresql+asyncpg://app:fake@db.example.test:5432/app"
 
 
@@ -45,7 +45,7 @@ def test_other_environments_are_not_production(env: str) -> None:
 
 
 def _chart_settings(env: str, *, drop: tuple[str, ...] = (), **extra: str) -> Settings:
-    """Settings as the backend sees them in ``env``: ConfigMap + chart DATABASE_URL + ``extra``,
+    """Settings as the backend sees them in ``env``: ConfigMap + a database URL + ``extra``,
     without the ``drop`` keys."""
     config = {k: v for k, v in _config(env).items() if k in Settings.model_fields and k not in drop}
     config.setdefault("DATABASE_URL", CHART_DATABASE_URL)
@@ -54,7 +54,7 @@ def _chart_settings(env: str, *, drop: tuple[str, ...] = (), **extra: str) -> Se
 
 @pytest.mark.parametrize("env", ["dev", "qa", "local"])
 def test_non_production_configuration_starts_the_backend(env: str) -> None:
-    """The ConfigMap + chart-assembled DATABASE_URL pass Settings validation."""
+    """The ConfigMap + a database URL pass Settings validation."""
     _chart_settings(env)
 
 

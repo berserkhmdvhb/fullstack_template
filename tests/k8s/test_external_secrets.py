@@ -414,13 +414,7 @@ def test_the_app_pods_start_with_the_value(setup: Setup) -> None:
     for pod in pods:
         ready = {c["type"]: c["status"] for c in pod["status"]["conditions"]}
         assert ready.get("Ready") == "True", pod["status"]
-        container = pod["spec"]["containers"][0]
-        refs = {
-            e["valueFrom"]["secretKeyRef"]["name"]
-            for e in container.get("env", [])
-            if "secretKeyRef" in e.get("valueFrom", {})
-        }
-        refs |= {f["secretRef"]["name"] for f in container.get("envFrom", []) if "secretRef" in f}
+        refs = {v["secret"]["secretName"] for v in pod["spec"]["volumes"] if "secret" in v}
         assert f"{RELEASE}-secret" in refs, refs
     jobs = setup.app.get("jobs", "-l", f"app.kubernetes.io/instance={RELEASE}")["items"]
     assert jobs, "no migration Job"

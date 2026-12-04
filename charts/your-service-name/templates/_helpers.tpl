@@ -386,19 +386,27 @@ property: {{ . | quote }}
   value: {{ .Values.config.DB_NAME | quote }}
 {{- end -}}
 
-{{/* DB_USER and DB_PASSWORD from the app Secret, whichever source holds it (chart.secretName). */}}
-{{- define "chart.dbSecretEnv" -}}
-{{- range $key := list "DB_USER" "DB_PASSWORD" }}
-- name: {{ $key }}
-  valueFrom:
-    secretKeyRef:
-      name: {{ include "chart.secretName" $ }}
-      key: {{ $key }}
-      {{- /* With IAM authentication the proxy supplies the password, so the key may be absent. */}}
-      {{- if and (eq $key "DB_PASSWORD") $.Values.cloudSqlProxy.enabled $.Values.cloudSqlProxy.autoIamAuthn }}
-      optional: true
-      {{- end }}
-{{- end }}
+{{/*
+   The app Secret (chart.secretName, whichever source holds it) as files: the backend and the
+   migration read their settings from this folder (SECRETS_DIR), so no secret sits in the
+   environment. The whole Secret is mounted, so a missing DB_PASSWORD (Cloud SQL IAM
+   authentication) is just no file. The wait-for-db step reads DB_USER from the same mount.
+*/}}
+{{- define "chart.appSecretsDir" -}}
+/run/secrets/app
+{{- end -}}
+
+{{- define "chart.appSecretVolume" -}}
+- name: app-secret
+  secret:
+    secretName: {{ include "chart.secretName" . }}
+    defaultMode: 0440
+{{- end -}}
+
+{{- define "chart.appSecretVolumeMount" -}}
+- name: app-secret
+  mountPath: {{ include "chart.appSecretsDir" . }}
+  readOnly: true
 {{- end -}}
 
 {{/*
@@ -514,11 +522,6 @@ projected:
           port: {{ . }}
 {{- end }}
 {{- end }}
-{{- end -}}
-
-{{/* Backend DB connection assembled from ConfigMap (host/port/name) + app Secret (user/pass). */}}
-{{- define "chart.databaseURL" -}}
-{{- printf "postgresql+asyncpg://$(DB_USER):$(DB_PASSWORD)@$(DB_HOST):$(DB_PORT)/$(DB_NAME)" -}}
 {{- end -}}
 
 {{/*
