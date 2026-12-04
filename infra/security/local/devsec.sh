@@ -576,9 +576,9 @@ _chain_stop() {
 
 # _report_status NAME — the verdict status the step's scanner wrote to
 # $SEC_OUTPUT_DIR/<name>/report.json (GREEN / RED / SKIPPED), or empty when the step
-# wrote no such record. An advisory source scan always exits 0, so its real verdict is
-# carried in the report, not the exit code — this lets the chain tell a SKIPPED layer
-# (tool unavailable) apart from a clean pass.
+# wrote no such record. An advisory source scan exits 0 for a finding (a tool error exits
+# non-zero), so its real verdict is carried in the report, not the exit code — this lets the
+# chain tell a SKIPPED layer (tool unavailable) apart from a clean pass.
 _report_status() {
   local f="$SEC_OUTPUT_DIR/$1/report.json"
   [[ -f "$f" ]] || return 0
@@ -796,7 +796,7 @@ cmd_malware_heuristic() {
   return "$rc"
 }
 
-# cmd_iac — local stand-in for the CI iac_scan job: invoke scan-iac.sh verbatim
+# cmd_iac — local stand-in for the CI `checkov` leg: invoke scan-iac.sh verbatim
 # (Checkov over Terraform / CloudFormation / K8s / Helm). Report-only (advisory):
 # an IaC misconfiguration is a red, not a gate (see cmd_all / _chain_report).
 cmd_iac() {
@@ -806,14 +806,14 @@ cmd_iac() {
   # Canonical command (editable scan-iac.sh): Checkov directory scan over the repo
   # tree, multi-framework (terraform / cloudformation / kubernetes / helm), SARIF +
   # JSON.
-  _show_run checkov -d "$REPO_ROOT" --framework terraform cloudformation kubernetes helm \
-    "(-o sarif | json)"
+  _show_run checkov -d . --framework terraform cloudformation kubernetes helm \
+    "(-o sarif -o json --output-file-path <sarif>,<json>)"
   local rc=0
   _invoke_ci bash "$IAC_SCAN_SH" "$SEC_OUTPUT_DIR" "$REPO_ROOT" || rc=$?
   return "$rc"
 }
 
-# cmd_k8s — local stand-in for the CI k8s_scan job: invoke scan-k8s.sh verbatim
+# cmd_k8s — local stand-in for the CI `kubescape` leg: invoke scan-k8s.sh verbatim
 # (Kubescape workload scan against NSA-CISA + MITRE). Report-only (advisory): a
 # misconfiguration is a red, not a gate (see cmd_all / _chain_report).
 cmd_k8s() {

@@ -143,6 +143,15 @@ def test_advisory_wrappers_are_the_single_source() -> None:
     assert not re.search(r"pip install (?!.*--require-hashes)\S*audit", pip_audit)
 
 
+def test_checkov_leg_installs_the_pinned_helm_3() -> None:
+    """Checkov renders a chart only with a Helm 3 named helm; the leg installs the pinned one."""
+    job = _jobs()["advisory"]
+    install = next(s for s in job["steps"] if s.get("name") == "Install the pinned tools")
+    case = re.search(r"checkov\)\s*([^;]*);;", install["run"])
+    assert case, "the install step has no checkov case"
+    assert "scripts/tools.sh install helm3" in case[1]
+
+
 def _categories() -> list[str]:
     """Every resolved SARIF category across all workflows (matrix placeholders expanded)."""
     found: list[str] = []
