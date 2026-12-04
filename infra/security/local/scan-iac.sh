@@ -100,6 +100,23 @@ CK_FRAMEWORKS=(terraform cloudformation kubernetes helm)
 # everything under a checkout such as /work/my-github-repo; anchor them to a whole name.
 CK_SKIP=(--skip-path '/node_modules$' --skip-path '/\.git$')
 
+# Exclusions: the one list to change. Each entry is "<path regex or check id>|<reason>". A
+# skipped path is not scanned; a skipped check is reported by Checkov as suppressed and
+# kept out of the SARIF (the JSON keeps it, and the log counts it). An adopter who wants
+# a check back deletes its line.
+CK_SKIP_PATHS=(
+  '/deploy/policies/tests$|Kyverno policy test resources: minimal by design, never deployed'
+)
+CK_SKIP_CHECKS=(
+  "CKV_K8S_11|ADR-0012: containers have a CPU request and no CPU limit (as the Kubescape C-0270 exception)"
+  "CKV_K8S_43|ADR-0020: every deploy sets the image by digest; the rendered default is only a placeholder"
+  "CKV_K8S_21|manifests take their namespace from the release (helm --namespace) or kubectl -n, not from the file"
+)
+for _e in "${CK_SKIP_PATHS[@]}"; do CK_SKIP+=(--skip-path "${_e%%|*}"); done
+_ids=""
+for _e in "${CK_SKIP_CHECKS[@]}"; do _ids+="${_ids:+,}${_e%%|*}"; done
+CK_SKIP+=(--skip-check "$_ids")
+
 lib_banner "scan-iac" "IaC misconfiguration scan (Checkov)"
 
 need_cmd jq

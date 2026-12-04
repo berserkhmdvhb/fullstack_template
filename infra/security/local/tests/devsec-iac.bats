@@ -198,6 +198,9 @@ _repo_none() {
   printf '%s' "$root"
 }
 
+# _nomatch PATTERN — stdin has no line matching the extended regex (a bare `!` never fails a bats test).
+_nomatch() { ! grep -Eq -- "$1"; }
+
 # _status — the verdict in the report; _runs — how many SARIF runs the upload would carry.
 _status() { yq -r '.status' "$SEC_OUTPUT_DIR/iac/report.json"; }
 _runs() { jq '.runs | length' "$SEC_OUTPUT_DIR/iac/iac.sarif"; }
@@ -237,10 +240,11 @@ _results() { jq '[.runs[].results[]] | length' "$SEC_OUTPUT_DIR/iac/iac.sarif"; 
   patterns=()
   read -ra words < "$CHECKOV_ARGV"
   for i in "${!words[@]}"; do [ "${words[$i]}" = "--skip-path" ] && patterns+=("${words[$((i + 1))]}"); done
-  [ "${#patterns[@]}" -ge 2 ]
+  [ "${#patterns[@]}" -ge 3 ]
   for pat in "${patterns[@]}"; do
+    [[ "$pat" != *policies* ]] || continue                 # the exclusion list has its own test
     printf '%s\n' ./.git ./node_modules ./sub/node_modules | grep -Eq -- "$pat"
-    ! printf '%s\n' /work/my-github-repo/deploy ./.github ./.gitignore ./deploy ./node_modules_x /srv/git/charts | grep -Eq -- "$pat"
+    printf '%s\n' /work/my-github-repo/deploy ./.github ./.gitignore ./deploy ./node_modules_x /srv/git/charts | _nomatch "$pat"
   done
 }
 
@@ -560,6 +564,27 @@ _results() { jq '[.runs[].results[]] | length' "$SEC_OUTPUT_DIR/iac/iac.sarif"; 
   run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
   [ "$status" -eq 0 ]
   [ "$(_status)" = "GREEN" ]
+}
+
+@test "the exclusion list is passed to checkov, and every entry carries a reason" {
+  SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
+  _stub_checkov 0
+  root="$(_repo)"
+  run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
+  [ "$status" -eq 0 ]
+  grep -qF -- '--skip-path /deploy/policies/tests$' "$CHECKOV_ARGV"
+  grep -qF -- '--skip-check CKV_K8S_11,CKV_K8S_43,CKV_K8S_21 ' "$CHECKOV_ARGV"
+  # nothing else is skipped: CKV_K8S_15 stays (ADR-0020 says nothing about the pull policy)
+  _nomatch CKV_K8S_15 < "$CHECKOV_ARGV"
+  # the path pattern names the test fixtures directory and nothing near it
+  printf '%s\n' ./deploy/policies/tests | grep -Eq -- '/deploy/policies/tests$'
+  printf '%s\n' ./deploy/policies ./deploy/policies/tests-extra ./deploy/cloudflared | _nomatch '/deploy/policies/tests$'
+  # every entry of both lists is "<path regex or check id>|<reason>" with a real reason
+  entries="$(awk '/^CK_SKIP_(PATHS|CHECKS)=\(/{on=1;next} on&&/^\)/{on=0} on' "$SCRIPT")"
+  [ "$(grep -c . <<< "$entries")" -eq 4 ]
+  while IFS= read -r line; do
+    [[ "$line" =~ ^[[:space:]]+[\"\']([^|]+)\|(.{20,})[\"\']$ ]]
+  done <<< "$entries"
 }
 
 @test "tool unavailable (pip install fails) degrades to an honest SKIPPED verdict — exits 0, no hard-die, no false clean" {
