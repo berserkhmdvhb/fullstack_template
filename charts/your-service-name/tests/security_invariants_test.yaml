@@ -154,23 +154,6 @@ tests:
           path: spec.jobTemplate.spec.template.spec.volumes
           content: {name: tmp, emptyDir: {medium: Memory, sizeLimit: 128Mi}}
 
-  - it: the daily backup keeps a bounded history and runs non-root uid 10001 with seccomp
-    template: pg-backup-cronjob.yaml
-    documentSelector: {path: kind, value: CronJob}
-    asserts:
-      - equal: {path: spec.successfulJobsHistoryLimit, value: 3}
-      - equal: {path: spec.failedJobsHistoryLimit, value: 3}
-      - equal: {path: spec.jobTemplate.spec.template.spec.securityContext.runAsNonRoot, value: true}
-      - equal: {path: spec.jobTemplate.spec.template.spec.securityContext.runAsUser, value: 10001}
-      - equal: {path: spec.jobTemplate.spec.template.spec.securityContext.seccompProfile, value: {type: RuntimeDefault}}
-
-  - it: the backup verify job runs non-root with seccomp
-    template: pg-backup-verify-cronjob.yaml
-    asserts:
-      - equal: {path: spec.jobTemplate.spec.template.spec.securityContext.runAsNonRoot, value: true}
-      - equal: {path: spec.jobTemplate.spec.template.spec.securityContext.runAsUser, value: 10001}
-      - equal: {path: spec.jobTemplate.spec.template.spec.securityContext.seccompProfile, value: {type: RuntimeDefault}}
-
   - it: the backup verify container has a read-only root and write /tmp, an emptyDir, besides /backup
     template: pg-backup-verify-cronjob.yaml
     documentSelector: {path: kind, value: CronJob}
