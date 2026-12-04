@@ -309,8 +309,14 @@ def test_code_security_opt_out_gates_only_codeql_and_dependency_review() -> None
 _JQ_CALL = re.compile(r"(?:^|[\s|;&(`$\"'])jq(?=\s|$)")
 # A script path in command position (after `bash`, a pipe, a line start), not in a message.
 _SCRIPT_PATH = re.compile(
-    r"(?m)(?:^|[|;&(`]|\b(?:bash|sh|source|exec))[ \t]*[\"']?"
+    r"(?m)(?:^|[|;&(`]|\b(?:bash|sh|source|exec))[ \t]*(?:\w+=\S*[ \t]+)*[\"']?"
     r"(?:[^\s\"']*?/)?((?:scripts|infra)/[\w/.-]+\.sh)"
+)
+# The test suites (`make test*`, pytest over all of tests/) run tests that call jq from PATH
+# (the CI gate filters, the VEX and Lighthouse scripts).
+_TEST_RUN = re.compile(
+    r"(?m)(?:^|[|;&(])[ \t]*(?:\w+=\S*[ \t]+)*(?:make[ \t]+test\b"
+    r"|(?:\S*python3?[ \t]+-m[ \t]+)?pytest\b(?![^\n]*\btests/\w))"
 )
 _BATS_CALL = re.compile(r"(?m)(?:^|[|;&(])[ \t]*(?:\w+=\S*[ \t]+)*(?:\S*/)?bats[ \t]")
 _SOURCE = re.compile(r"(?m)^[ \t]*(?:source|\.)[ \t].*$")
@@ -365,9 +371,10 @@ def step_uses_jq(step: dict[str, Any], scripts: set[str], *, bats: bool) -> bool
     run = re.sub(
         r"(?m)scripts/tools\.sh install[^\n]*", "", str(step.get("run", ""))
     )  # naming jq is not running it
-    if _uses_jq(run) or (bats and _BATS_CALL.search(_code_lines(run))):
+    code = _code_lines(run)
+    if _uses_jq(run) or (bats and _BATS_CALL.search(code)) or _TEST_RUN.search(code):
         return True
-    return any(m in scripts for m in _SCRIPT_PATH.findall(_code_lines(run)))
+    return any(m in scripts for m in _SCRIPT_PATH.findall(code))
 
 
 def installs_jq(step: dict[str, Any]) -> bool:
@@ -375,6 +382,11 @@ def installs_jq(step: dict[str, Any]) -> bool:
         "jq" in m.split()
         for m in re.findall(r"scripts/tools\.sh install ([^\n]+)", str(step.get("run", "")))
     )
+
+
+def _writes_path(step: dict[str, Any]) -> bool:
+    run = str(step.get("run", ""))
+    return "GITHUB_PATH" in run and any(d in run for d in (".tools/bin", "TOOLS_DIR}/bin"))
 
 
 def jq_setup_problems(job: dict[str, Any], scripts: set[str], *, bats: bool) -> list[str]:
@@ -389,13 +401,17 @@ def jq_setup_problems(job: dict[str, Any], scripts: set[str], *, bats: bool) -> 
     problems = []
     if not any("actions/checkout" in str(s.get("uses", "")) for s in steps[:installed]):
         problems.append("no checkout before the jq install")
-    on_path = any(
-        "GITHUB_PATH" in str(s.get("run", ""))
-        and any(d in str(s.get("run", "")) for d in (".tools/bin", "TOOLS_DIR}/bin"))
-        for s in steps[: first + 1]
-    ) or '.tools/bin:$PATH"' in str(steps[first].get("run", ""))
-    if not on_path:
-        problems.append(".tools/bin is not put on PATH before the first jq use")
+    first_path = next((i for i, s in enumerate(steps) if _writes_path(s)), None)
+    if first_path is None or first_path >= first:
+        # No PATH write ahead of the first jq step: every jq step must put .tools/bin first itself.
+        bare = [
+            str(s.get("name", i))
+            for i, s in enumerate(steps)
+            if step_uses_jq(s, scripts, bats=bats)
+            and '.tools/bin:$PATH"' not in str(s.get("run", ""))
+        ]
+        if bare:
+            problems.append(f".tools/bin is not first on PATH for: {', '.join(bare)}")
     return problems
 
 
@@ -440,9 +456,41 @@ def test_a_jq_step_without_the_install_is_caught() -> None:
 
 def test_the_install_needs_the_path_and_passes_with_it() -> None:
     install = "scripts/tools.sh install jq"
-    assert jq_setup_problems(_job(install, "jq . f"), set(), bats=False) == [
-        ".tools/bin is not put on PATH before the first jq use"
-    ]
+    (problem,) = jq_setup_problems(_job(install, "jq . f"), set(), bats=False)
+    assert "not first on PATH" in problem
     on_path = install + '\necho "$PWD/.tools/bin" >> "$GITHUB_PATH"'
     assert jq_setup_problems(_job(on_path, "jq . f"), set(), bats=False) == []
     assert jq_setup_problems(_job("echo hi"), set(), bats=False) == []
+
+
+def test_a_script_run_after_env_assignments_is_caught() -> None:
+    assert jq_setup_problems(_job("X=1 scripts/x.sh"), {"scripts/x.sh"}, bats=False)
+    assert jq_setup_problems(_job('A=1 B="x y" bash scripts/x.sh'), {"scripts/x.sh"}, bats=False)
+    assert not jq_setup_problems(_job("echo run scripts/x.sh later"), {"scripts/x.sh"}, bats=False)
+
+
+def test_a_job_running_the_backend_tests_needs_jq() -> None:
+    for run in ("make test-unit", "make test", "PYTHONHASHSEED=0 make test-e2e", "pytest"):
+        assert jq_setup_problems(_job(run), set(), bats=False), run
+    assert jq_setup_problems(_job(".venv/bin/python -m pytest -m tree_wide"), set(), bats=False)
+    assert jq_setup_problems(_job(".venv/bin/python -m pytest tests"), set(), bats=False)
+    assert not jq_setup_problems(
+        _job(".venv/bin/python -m pytest tests/docs_site"), set(), bats=False
+    )
+    assert not jq_setup_problems(_job("make docs-links"), set(), bats=False)
+
+
+def test_the_path_write_must_come_before_the_first_jq_step() -> None:
+    same = 'scripts/tools.sh install jq\necho "$PWD/.tools/bin" >> "$GITHUB_PATH"\njq . f'
+    assert jq_setup_problems(_job(same), set(), bats=False)
+    install = "scripts/tools.sh install jq"
+    path = 'echo "$PWD/.tools/bin" >> "$GITHUB_PATH"'
+    assert jq_setup_problems(_job(install, path, "jq . f"), set(), bats=False) == []
+
+
+def test_without_a_path_write_every_jq_step_sets_its_own_path() -> None:
+    install, own = "scripts/tools.sh install jq", 'export PATH="$PWD/.tools/bin:$PATH"\njq . f'
+    assert jq_setup_problems(_job(install, own, own), set(), bats=False) == []
+    lost = jq_setup_problems(_job(install, own, "jq . f"), set(), bats=False)
+    assert lost
+    assert "not first on PATH" in lost[0]

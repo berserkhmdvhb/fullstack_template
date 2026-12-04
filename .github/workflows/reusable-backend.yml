@@ -57,6 +57,7 @@ jobs:
         run: echo 'Python 3.14 is an advisory leg, so a failure on it does not block the merge.' >> "$GITHUB_STEP_SUMMARY"
       # tests/backend/test_chart_production_guard.py renders the chart; it uses .tools/bin/helm (the pin).
       # scripts/k8s-bootstrap.sh (tests/backend/test_k8s_bootstrap.py) also reads its config with yq.
+      # jq: tests call it from PATH (the CI gate filters, generate-vex.sh, lighthouse-assert.sh); a different jq could pass them here and fail in CI.
       # crd-sources: the pinned CRD sources (sha256-checked, cached in .tools) the CRD schema test reads.
       # node: tests/supply_chain/test_tools_pins.py runs the installed Node and its npm.
       # helm-unittest: the same file reads the installed plugin (it fails under CI when the plugin is missing).
@@ -67,17 +68,19 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .tools
-          key: tools-unit-helm4-helm-unittest-yq-node-promtool-crd-sources-${{ runner.os }}-${{ hashFiles('tools/pins.tsv', 'mise.toml', 'mise.lock', 'charts/your-service-name/ci/crds/sources.tsv') }}
-      - name: Install the pinned Helm, helm-unittest, yq, Node, promtool and the CRD sources
-        run: scripts/tools.sh install helm4 helm-unittest yq node promtool crd-sources
+          key: tools-unit-helm4-helm-unittest-yq-jq-node-promtool-crd-sources-${{ runner.os }}-${{ hashFiles('tools/pins.tsv', 'mise.toml', 'mise.lock', 'charts/your-service-name/ci/crds/sources.tsv') }}
+      - name: Install the pinned Helm, helm-unittest, yq, jq, Node, promtool and the CRD sources
+        run: scripts/tools.sh install helm4 helm-unittest yq jq node promtool crd-sources
       - if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.tools-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .tools
-          key: tools-unit-helm4-helm-unittest-yq-node-promtool-crd-sources-${{ runner.os }}-${{ hashFiles('tools/pins.tsv', 'mise.toml', 'mise.lock', 'charts/your-service-name/ci/crds/sources.tsv') }}
+          key: tools-unit-helm4-helm-unittest-yq-jq-node-promtool-crd-sources-${{ runner.os }}-${{ hashFiles('tools/pins.tsv', 'mise.toml', 'mise.lock', 'charts/your-service-name/ci/crds/sources.tsv') }}
       # The coverage floor (85 percent) is set in pyproject.toml, under [tool.coverage.report].
       - name: Unit tests with coverage
-        run: make test-unit
+        run: |
+          export PATH="$PWD/.tools/bin:$PATH"
+          make test-unit
       - name: Upload the test reports on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -124,6 +127,10 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Install the pinned jq
+        run: |
+          scripts/tools.sh install jq
+          echo "$PWD/.tools/bin" >> "$GITHUB_PATH"
       - uses: ./.github/actions/setup-backend
       # Twice: on SQLite (TEST_DATABASE_URL emptied for this step, which also runs the tests marked sqlite_only,
       # for example the schema-aware readiness ones) and on PostgreSQL below.
@@ -189,6 +196,10 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Install the pinned jq
+        run: |
+          scripts/tools.sh install jq
+          echo "$PWD/.tools/bin" >> "$GITHUB_PATH"
       - uses: ./.github/actions/setup-backend
       - name: End-to-end tests (ASGI, in process)
         run: make test-e2e

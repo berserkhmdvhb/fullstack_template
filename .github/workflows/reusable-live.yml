@@ -24,6 +24,10 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Install the pinned jq
+        run: |
+          scripts/tools.sh install jq
+          echo "$PWD/.tools/bin" >> "$GITHUB_PATH"
       - uses: ./.github/actions/setup-backend
       - uses: ./.github/actions/setup-frontend
       # The standalone server the entrypoint starts comes from this build.
