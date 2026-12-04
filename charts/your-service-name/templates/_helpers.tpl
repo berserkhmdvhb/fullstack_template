@@ -420,6 +420,26 @@ key: password
 {{- end -}}
 
 {{/*
+   The projected volume source of the database's credentials for the two backup CronJobs (`| nindent`): the
+   files username, database and password, read-only by the Pod's fsGroup. Same sources as the
+   StatefulSet's (db-credentials, and chart.pgPasswordRef for the password).
+*/}}
+{{- define "chart.pgClientSecretsVolume" -}}
+projected:
+  defaultMode: 0440
+  sources:
+    - secret:
+        name: {{ include "chart.fullname" . }}-db-credentials
+        items:
+          - {key: username, path: username}
+          - {key: database, path: database}
+    - secret:
+        name: {{ (include "chart.pgPasswordRef" . | fromYaml).name }}
+        items:
+          - {key: {{ (include "chart.pgPasswordRef" . | fromYaml).key }}, path: password}
+{{- end -}}
+
+{{/*
    The other settings the migration runner reads (db/run_migrations.py, db/connect.py): ENV (the
    runner keeps the production database checks), TLS mode and the two timeouts, each only when
    config sets it (the runner has defaults).

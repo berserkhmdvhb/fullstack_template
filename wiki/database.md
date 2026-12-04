@@ -609,6 +609,13 @@ the chart keeps them deployable on any storage class:
   run with `fsGroup: 999` and `fsGroupChangePolicy: OnRootMismatch`, so the kubelet gives the volume
   one group and never flips it between them, and the jobs write it through that group. The data
   volume is mounted by PostgreSQL alone and keeps its ownership.
+- **The credentials are files, not environment variables.** PostgreSQL gets `POSTGRES_USER_FILE`,
+  `POSTGRES_PASSWORD_FILE` and `POSTGRES_DB_FILE` (the image reads them) from a read-only projected
+  volume at `/run/secrets/postgres`; the backup and verify jobs mount the same values at
+  `/run/secrets/db`, and [`files/db-credentials.sh`](../charts/your-service-name/files/db-credentials.sh)
+  (sourced by both) writes the libpq password file in `/tmp` (mode 0600, the password never in argv or the
+  environment). The password's source is the same as before (`postgresql.existingSecret`, else the
+  synced `<fullname>-db-password`, else `<fullname>-db-credentials`).
 - **PostgreSQL follows the backup volume's placement.** Because it mounts the backup PVC, the
   PostgreSQL Pod can only run where that volume can attach. Two cases leave the database itself
   `Pending` (`kubectl -n <ns>-db describe pod <fullname>-postgresql-0` shows a volume node affinity

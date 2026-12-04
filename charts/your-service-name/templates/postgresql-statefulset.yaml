@@ -61,20 +61,13 @@ spec:
             - containerPort: {{ include "chart.dbPort" . }}
               name: postgres
           env:
-            - name: POSTGRES_USER
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "chart.fullname" . }}-db-credentials
-                  key: username
-            - name: POSTGRES_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  {{- include "chart.pgPasswordRef" . | nindent 18 }}
-            - name: POSTGRES_DB
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "chart.fullname" . }}-db-credentials
-                  key: database
+            # The image reads the credentials from the files (the projected volume below).
+            - name: POSTGRES_USER_FILE
+              value: /run/secrets/postgres/POSTGRES_USER
+            - name: POSTGRES_PASSWORD_FILE
+              value: /run/secrets/postgres/POSTGRES_PASSWORD
+            - name: POSTGRES_DB_FILE
+              value: /run/secrets/postgres/POSTGRES_DB
             - name: PGDATA
               value: /var/lib/postgresql/data/pgdata
           volumeMounts:
@@ -85,6 +78,9 @@ spec:
               mountPath: /var/run/postgresql
             - name: tmp
               mountPath: /tmp
+            - name: db-credentials
+              mountPath: /run/secrets/postgres
+              readOnly: true
             {{- if .Values.postgresql.backup.enabled }}
             # The backup PVC's first consumer, from the install on: a WaitForFirstConsumer class binds
             # it when this Pod schedules, so helm --wait never waits on a Pending PVC. Read-only:
@@ -113,6 +109,19 @@ spec:
             timeoutSeconds: 3
             failureThreshold: 6
       volumes:
+        - name: db-credentials
+          projected:
+            defaultMode: 0440   # read through the Pod's fsGroup
+            sources:
+              - secret:
+                  name: {{ include "chart.fullname" . }}-db-credentials
+                  items:
+                    - {key: username, path: POSTGRES_USER}
+                    - {key: database, path: POSTGRES_DB}
+              - secret:
+                  name: {{ (include "chart.pgPasswordRef" . | fromYaml).name }}
+                  items:
+                    - {key: {{ (include "chart.pgPasswordRef" . | fromYaml).key }}, path: POSTGRES_PASSWORD}
         - name: run
           emptyDir:
             medium: Memory

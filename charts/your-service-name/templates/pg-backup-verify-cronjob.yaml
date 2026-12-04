@@ -76,8 +76,9 @@ spec:
           containers:
             - name: pg-backup-verify
               image: {{ include "chart.image" (dict "image" .Values.postgresql.clientImage) }}
-              # The script (files/pg-backup-verify.sh) comes from the ConfigMap, read-only.
-              command: [/bin/sh, /scripts/pg-backup-verify.sh]
+              # The script (files/pg-backup-verify.sh) comes from the ConfigMap, read-only. The snippet
+              # first reads the credentials from their files and exports DB_USER, DB_NAME and PGPASSFILE.
+              command: [/bin/sh, -c, ". /pg-lib/db-credentials.sh && exec /bin/sh /scripts/pg-backup-verify.sh"]
               env:
                 - name: VERIFY_STALE_AFTER_SECONDS
                   value: {{ $staleAfter | quote }}
@@ -91,25 +92,24 @@ spec:
                   value: {{ include "chart.dbPort" . | quote }}
                 - name: PGPORT
                   value: {{ include "chart.dbPort" . | quote }}
-                - name: DB_USER
-                  valueFrom:
-                    secretKeyRef:
-                      name: {{ include "chart.fullname" . }}-db-credentials
-                      key: username
-                - name: DB_NAME
-                  valueFrom:
-                    secretKeyRef:
-                      name: {{ include "chart.fullname" . }}-db-credentials
-                      key: database
-                - name: PGPASSWORD
-                  valueFrom:
-                    secretKeyRef:
-                      {{- include "chart.pgPasswordRef" . | nindent 22 }}
+                # The credentials are files (the volume below); files/db-credentials.sh reads them.
+                - name: DB_USER_FILE
+                  value: /run/secrets/db/username
+                - name: DB_NAME_FILE
+                  value: /run/secrets/db/database
+                - name: DB_PASSWORD_FILE
+                  value: /run/secrets/db/password
               volumeMounts:
                 - name: backup-volume
                   mountPath: /backup
                 - name: tmp
                   mountPath: /tmp
+                - name: db-credentials
+                  mountPath: /run/secrets/db
+                  readOnly: true
+                - name: pg-client-lib
+                  mountPath: /pg-lib
+                  readOnly: true
                 - name: verify-script
                   mountPath: /scripts
                   readOnly: true
@@ -128,6 +128,11 @@ spec:
               emptyDir:
                 medium: Memory
                 sizeLimit: 128Mi
+            - name: db-credentials
+              {{- include "chart.pgClientSecretsVolume" . | nindent 14 }}
+            - name: pg-client-lib
+              configMap:
+                name: {{ include "chart.fullname" . }}-pg-client-lib
             - name: verify-script
               configMap:
                 name: {{ include "chart.fullname" . }}-pg-backup-verify

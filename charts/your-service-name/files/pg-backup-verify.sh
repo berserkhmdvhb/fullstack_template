@@ -7,7 +7,7 @@
 # table is missing or alembic_version holds no row. The temporary database is dropped on every
 # exit, also on SIGTERM (the Job's deadline) while a database step hangs. One left by a run that
 # was killed (SIGKILL) before its drop finished is dropped at a later start.
-# Env: DB_HOST, DB_USER, DB_NAME, PGPASSWORD, PGPORT (the CronJob's); BACKUP_DIR (/backup);
+# Env: DB_HOST, DB_USER, DB_NAME, PGPASSFILE, PGPORT (the CronJob's; files/db-credentials.sh sets the first three from files); BACKUP_DIR (/backup);
 # VERIFY_MAX_AGE_HOURS, VERIFY_TABLES (comma-separated) and VERIFY_STALE_AFTER_SECONDS, required:
 # the chart holds the defaults (postgresql.backup.verifyMaxAgeHours, verifyTables; the stale age
 # in the verify CronJob's template, above its activeDeadlineSeconds).

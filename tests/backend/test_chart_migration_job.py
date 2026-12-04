@@ -259,6 +259,7 @@ def test_the_job_env_names_are_settings_the_runner_reads() -> None:
         "DATABASE_URL",
         "ENV",  # the runner keeps the production database checks
         "DB_USER",  # expanded into DATABASE_URL
+        "DB_USER_FILE",  # the wait step's user label, read from a file
         "DB_PASSWORD",
         "DB_HOST",
         "DB_PORT",

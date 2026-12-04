@@ -51,6 +51,7 @@ spec:
                 - -c
                 - |
                   set -euo pipefail
+                  . /pg-lib/db-credentials.sh
                   echo "Starting PostgreSQL backup ..."
                   TIMESTAMP=$(date +%Y%m%d-%H%M%S)
                   BACKUP_FILE="/backup/{{ include "chart.name" . }}-${TIMESTAMP}.sql.gz"
@@ -67,25 +68,24 @@ spec:
                   value: {{ include "chart.dbPort" . | quote }}
                 - name: PGPORT
                   value: {{ include "chart.dbPort" . | quote }}
-                - name: DB_USER
-                  valueFrom:
-                    secretKeyRef:
-                      name: {{ include "chart.fullname" . }}-db-credentials
-                      key: username
-                - name: DB_NAME
-                  valueFrom:
-                    secretKeyRef:
-                      name: {{ include "chart.fullname" . }}-db-credentials
-                      key: database
-                - name: PGPASSWORD
-                  valueFrom:
-                    secretKeyRef:
-                      {{- include "chart.pgPasswordRef" . | nindent 22 }}
+                # The credentials are files (the volume below); files/db-credentials.sh reads them.
+                - name: DB_USER_FILE
+                  value: /run/secrets/db/username
+                - name: DB_NAME_FILE
+                  value: /run/secrets/db/database
+                - name: DB_PASSWORD_FILE
+                  value: /run/secrets/db/password
               volumeMounts:
                 - name: backup-volume
                   mountPath: /backup
                 - name: tmp
                   mountPath: /tmp
+                - name: db-credentials
+                  mountPath: /run/secrets/db
+                  readOnly: true
+                - name: pg-client-lib
+                  mountPath: /pg-lib
+                  readOnly: true
               resources:
 {{- include "chart.resources" .Values.resources.pgBackup | nindent 16 }}
               securityContext:
@@ -101,6 +101,11 @@ spec:
               emptyDir:
                 medium: Memory
                 sizeLimit: 128Mi
+            - name: db-credentials
+              {{- include "chart.pgClientSecretsVolume" . | nindent 14 }}
+            - name: pg-client-lib
+              configMap:
+                name: {{ include "chart.fullname" . }}-pg-client-lib
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim

@@ -129,11 +129,11 @@ tests:
           path: spec.template.spec.volumes
           content: {name: tmp, emptyDir: {medium: Memory, sizeLimit: 128Mi}}
 
-  - it: PostgreSQL keeps its /tmp and run volumes without the backup volume
+  - it: PostgreSQL keeps its credentials, /tmp and run volumes without the backup volume
     template: postgresql-statefulset.yaml
     set: {postgresql: {backup: {enabled: false}}}
     asserts:
-      - lengthEqual: {path: spec.template.spec.volumes, count: 2}
+      - lengthEqual: {path: spec.template.spec.volumes, count: 3}
 
   - it: the database StatefulSet carries the Checkov skip for the postgres UID
     template: postgresql-statefulset.yaml

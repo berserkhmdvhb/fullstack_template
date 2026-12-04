@@ -69,21 +69,24 @@ spec:
             - -c
             - |
               echo "Waiting for PostgreSQL at ${DB_HOST}:${DB_PORT} ..."
+              # -U only labels the attempt (pg_isready does not authenticate), but libpq refuses to
+              # attempt one without a user, and this UID has no passwd entry.
+              DB_USER=$(cat "${DB_USER_FILE}")
               until pg_isready -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_USER}" -d "${DB_NAME}"; do
                 echo "  PostgreSQL not ready, retrying in 2s ..."
                 sleep 2
               done
               echo "PostgreSQL is ready."
           env:
-            - name: DB_USER
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "chart.secretName" . }}
-                  key: DB_USER
+            - name: DB_USER_FILE
+              value: /run/secrets/db/DB_USER
             {{- include "chart.dbEnv" . | nindent 12 }}
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            - name: db-user
+              mountPath: /run/secrets/db
+              readOnly: true
           resources:
 {{- include "chart.resources" .Values.resources.waitForDb | nindent 12 }}
           securityContext:
@@ -139,4 +142,11 @@ spec:
           emptyDir:
             medium: Memory
             sizeLimit: 128Mi
+        # The user the wait step names, from the app Secret as a file (read through the Pod's fsGroup).
+        - name: db-user
+          secret:
+            secretName: {{ include "chart.secretName" . }}
+            defaultMode: 0440
+            items:
+              - {key: DB_USER, path: DB_USER}
         {{- include "chart.dbCaVolume" . | nindent 8 }}
