@@ -70,12 +70,23 @@ def test_the_resources_follow_the_cpu_and_memory_rule() -> None:
         assert resources["limits"]["memory"] == resources["requests"]["memory"], container["name"]
 
 
-def test_the_token_comes_from_the_secret_the_external_secret_writes() -> None:
+def test_the_token_is_a_file_from_the_secret_the_external_secret_writes() -> None:
     external = load("externalsecret.yaml")
-    ref = load("deployment.yaml")["spec"]["template"]["spec"]["containers"][0]["env"][0]
-    key = ref["valueFrom"]["secretKeyRef"]
-    assert external["spec"]["target"]["name"] == key["name"]
-    assert external["spec"]["data"][0]["secretKey"] == key["key"]
+    pod = load("deployment.yaml")["spec"]["template"]["spec"]
+    container = pod["containers"][0]
+    assert container["env"] == [{"name": "TUNNEL_TOKEN_FILE", "value": "/run/secrets/tunnel/token"}]
+    assert "envFrom" not in container
+    assert {"name": "tunnel-token", "mountPath": "/run/secrets/tunnel", "readOnly": True} in (
+        container["volumeMounts"]
+    )
+    (volume,) = pod["volumes"]
+    source = volume["secret"]
+    assert source["secretName"] == external["spec"]["target"]["name"]
+    assert source["items"] == [{"key": external["spec"]["data"][0]["secretKey"], "path": "token"}]
+    assert source["defaultMode"] == 0o440
+    # The mode is group-readable only, so the Pod's group must be the container's.
+    context = pod["securityContext"]
+    assert context["fsGroup"] == context["runAsGroup"]
     assert external["spec"]["secretStoreRef"] == {"name": "secret-manager", "kind": "SecretStore"}
     assert external["spec"]["data"][0]["remoteRef"]["key"].startswith("cloudflared-")
 
