@@ -108,9 +108,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install the pinned Helm and kubectl
+      - name: Install the pinned Helm, kubectl and jq
         run: |
-          scripts/tools.sh install helm4 kubectl
+          scripts/tools.sh install helm4 kubectl jq
           echo "$PWD/.tools/bin" >> "$GITHUB_PATH"
       - name: Mask values derived from secrets
         env:
@@ -203,9 +203,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install the pinned Helm and kubectl
+      - name: Install the pinned Helm, kubectl and jq
         run: |
-          scripts/tools.sh install helm4 kubectl
+          scripts/tools.sh install helm4 kubectl jq
           echo "$PWD/.tools/bin" >> "$GITHUB_PATH"
       - name: Mask values derived from secrets
         env:
@@ -273,9 +273,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install the pinned Helm and kubectl
+      - name: Install the pinned Helm, kubectl and jq
         run: |
-          scripts/tools.sh install helm4 kubectl
+          scripts/tools.sh install helm4 kubectl jq
           echo "$PWD/.tools/bin" >> "$GITHUB_PATH"
       - name: Mask values derived from secrets
         env:

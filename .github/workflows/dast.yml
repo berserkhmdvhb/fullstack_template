@@ -49,6 +49,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # This job runs with base-repo privileges, so nothing is written to GITHUB_PATH: the steps that run jq put .tools/bin on their own PATH.
+      - name: Install the pinned jq
+        run: scripts/tools.sh install jq
       - name: Validate the dispatched image
         id: dispatched
         if: github.event_name == 'workflow_dispatch'
@@ -94,12 +97,14 @@ jobs:
         env:
           TARGET_IMAGE: ${{ steps.dispatched.outputs.image || steps.released.outputs.image }}
         run: |
+          export PATH="$PWD/.tools/bin:$PATH"
           DAST_TARGET_IMAGE="${TARGET_IMAGE}" bash infra/security/local/scan-dast.sh "${SEC_OUTPUT_DIR}" "${GITHUB_WORKSPACE}"
       - name: Verdict
         if: always()
         env:
           TARGET_IMAGE: ${{ steps.dispatched.outputs.image || steps.released.outputs.image }}
         run: |
+          export PATH="$PWD/.tools/bin:$PATH"
           report="${SEC_OUTPUT_DIR}/dast/report.json"
           if [[ ! -s "${report}" ]]; then
             echo "::error::the DAST wrapper produced no report (tool error)"

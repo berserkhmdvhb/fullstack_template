@@ -88,9 +88,9 @@ jobs:
             echo "::error::revision must be a number"
             exit 1
           fi
-      - name: Install the pinned Helm and kubectl
+      - name: Install the pinned Helm, kubectl and jq
         run: |
-          scripts/tools.sh install helm4 kubectl
+          scripts/tools.sh install helm4 kubectl jq
           echo "$PWD/.tools/bin" >> "$GITHUB_PATH"
       - uses: ./.github/actions/cluster-access
         with:

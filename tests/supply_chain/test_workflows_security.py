@@ -6,6 +6,7 @@ Static, offline.
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import Any, cast
 
 import yaml
@@ -299,3 +300,149 @@ def test_code_security_opt_out_gates_only_codeql_and_dependency_review() -> None
     assert "GITHUB_STEP_SUMMARY" in run
     assert "${{" not in run
     assert "CODE_SECURITY" not in "\n".join(_runs(j) for j in jobs.values() if j is not notice)
+
+
+# --- the pinned jq: jq releases differ in the syntax they accept, so every job that runs jq (in a
+# `run:` step or through a repository script) installs the pinned one and puts .tools/bin on PATH
+# before the first call ---
+
+_JQ_CALL = re.compile(r"(?:^|[\s|;&(`$\"'])jq(?=\s|$)")
+# A script path in command position (after `bash`, a pipe, a line start), not in a message.
+_SCRIPT_PATH = re.compile(
+    r"(?m)(?:^|[|;&(`]|\b(?:bash|sh|source|exec))[ \t]*[\"']?"
+    r"(?:[^\s\"']*?/)?((?:scripts|infra)/[\w/.-]+\.sh)"
+)
+_BATS_CALL = re.compile(r"(?m)(?:^|[|;&(])[ \t]*(?:\w+=\S*[ \t]+)*(?:\S*/)?bats[ \t]")
+_SOURCE = re.compile(r"(?m)^[ \t]*(?:source|\.)[ \t].*$")
+
+
+def _code_lines(text: str) -> str:
+    return "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
+
+
+def _uses_jq(text: str) -> bool:
+    # `--jq` (gh api) and `jq` inside a word are not calls to the binary.
+    return bool(_JQ_CALL.search(_code_lines(text)))
+
+
+def jq_scripts(root: Path) -> set[str]:
+    """Repository scripts that call jq, or call a script that does (computed from the tree)."""
+    files = {
+        p: p.read_text(encoding="utf-8")
+        for d in ("scripts", "infra")
+        for p in sorted((root / d).rglob("*.sh"))
+        if p
+        != root
+        / "scripts"
+        / "tools.sh"  # the installer names jq in its tool list, it never runs it
+    }
+    files = {p: _code_lines(text) for p, text in files.items()}
+    found = {p for p, text in files.items() if _uses_jq(text)}
+    grew = True
+    while grew:
+        grew = False
+        for p, text in files.items():
+            if p not in found and any(
+                re.search(rf"(?<![\w.-]){re.escape(q.name)}(?![\w.-])", _SOURCE.sub("", text))
+                for q in found
+            ):
+                found.add(p)
+                grew = True
+    return {str(p.relative_to(root)) for p in found}
+
+
+def jq_bats(root: Path) -> bool:
+    """Whether any bats suite runs jq, directly or through a script."""
+    scripts = jq_scripts(root)
+    return any(
+        _uses_jq(_code_lines(p.read_text(encoding="utf-8")))
+        or any(s in p.read_text(encoding="utf-8") for s in scripts)
+        for p in (root / "tests" / "scripts").glob("*.bats")
+    )
+
+
+def step_uses_jq(step: dict[str, Any], scripts: set[str], *, bats: bool) -> bool:
+    run = re.sub(
+        r"(?m)scripts/tools\.sh install[^\n]*", "", str(step.get("run", ""))
+    )  # naming jq is not running it
+    if _uses_jq(run) or (bats and _BATS_CALL.search(_code_lines(run))):
+        return True
+    return any(m in scripts for m in _SCRIPT_PATH.findall(_code_lines(run)))
+
+
+def installs_jq(step: dict[str, Any]) -> bool:
+    return any(
+        "jq" in m.split()
+        for m in re.findall(r"scripts/tools\.sh install ([^\n]+)", str(step.get("run", "")))
+    )
+
+
+def jq_setup_problems(job: dict[str, Any], scripts: set[str], *, bats: bool) -> list[str]:
+    """What is missing before the job's first jq use: the install, then .tools/bin first on PATH."""
+    steps = job.get("steps", [])
+    first = next((i for i, s in enumerate(steps) if step_uses_jq(s, scripts, bats=bats)), None)
+    if first is None:
+        return []
+    installed = next((i for i, s in enumerate(steps) if installs_jq(s)), None)
+    if installed is None or installed > first:
+        return ["no `scripts/tools.sh install ... jq` before the first jq use"]
+    problems = []
+    if not any("actions/checkout" in str(s.get("uses", "")) for s in steps[:installed]):
+        problems.append("no checkout before the jq install")
+    on_path = any(
+        "GITHUB_PATH" in str(s.get("run", ""))
+        and any(d in str(s.get("run", "")) for d in (".tools/bin", "TOOLS_DIR}/bin"))
+        for s in steps[: first + 1]
+    ) or '.tools/bin:$PATH"' in str(steps[first].get("run", ""))
+    if not on_path:
+        problems.append(".tools/bin is not put on PATH before the first jq use")
+    return problems
+
+
+def _jq_report() -> dict[str, list[str]]:
+    scripts, bats = jq_scripts(REPO), jq_bats(REPO)
+    out: dict[str, list[str]] = {}
+    for path in sorted(WORKFLOWS.glob("*.yml")):
+        for name, job in load(path)["jobs"].items():
+            if problems := jq_setup_problems(job, scripts, bats=bats):
+                out[f"{path.name}:{name}"] = problems
+    return out
+
+
+def test_every_job_that_runs_jq_installs_the_pinned_one_first() -> None:
+    assert _jq_report() == {}
+
+
+def test_the_jq_scripts_include_the_known_ones() -> None:
+    scripts = jq_scripts(REPO)
+    assert {"scripts/ci/deploy-env.sh", "infra/security/local/report.sh"} <= scripts
+    assert "scripts/tools.sh" not in scripts
+    assert jq_bats(REPO)
+
+
+def test_jq_detection_ignores_gh_jq_flags_and_comments() -> None:
+    assert _uses_jq('x="$(jq -r .a f)"')
+    assert _uses_jq("curl | jq .")
+    assert not _uses_jq("gh api x --jq '.a'")
+    assert not _uses_jq("# jq .a f\nls")
+
+
+def _job(*runs: str) -> dict[str, Any]:
+    return {"steps": [{"uses": "actions/checkout@x"}, *({"run": r} for r in runs)]}
+
+
+def test_a_jq_step_without_the_install_is_caught() -> None:
+    assert jq_setup_problems(_job("jq . f"), set(), bats=False)
+    assert jq_setup_problems(_job("jq . f", "scripts/tools.sh install jq"), set(), bats=False)
+    assert jq_setup_problems(_job("bash scripts/x.sh"), {"scripts/x.sh"}, bats=False)
+    assert jq_setup_problems(_job("bats tests/scripts/"), set(), bats=True)
+
+
+def test_the_install_needs_the_path_and_passes_with_it() -> None:
+    install = "scripts/tools.sh install jq"
+    assert jq_setup_problems(_job(install, "jq . f"), set(), bats=False) == [
+        ".tools/bin is not put on PATH before the first jq use"
+    ]
+    on_path = install + '\necho "$PWD/.tools/bin" >> "$GITHUB_PATH"'
+    assert jq_setup_problems(_job(on_path, "jq . f"), set(), bats=False) == []
+    assert jq_setup_problems(_job("echo hi"), set(), bats=False) == []

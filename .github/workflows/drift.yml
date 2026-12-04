@@ -57,6 +57,11 @@ jobs:
         if: steps.on.outputs.on == 'true'
         with:
           persist-credentials: false
+      - name: Install the pinned jq
+        if: steps.on.outputs.on == 'true'
+        run: |
+          scripts/tools.sh install jq
+          echo "$PWD/.tools/bin" >> "$GITHUB_PATH"
       - name: Collect the deployments
         id: collect
         if: steps.on.outputs.on == 'true'
@@ -90,6 +95,13 @@ jobs:
       contents: read
       id-token: write  # Workload Identity Federation (OIDC token for the cloud login)
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned jq
+        run: |
+          scripts/tools.sh install jq
+          echo "$PWD/.tools/bin" >> "$GITHUB_PATH"
       - name: Say whether this environment is checked
         id: gate
         env:
@@ -118,10 +130,6 @@ jobs:
           else
             echo "run=true" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: steps.gate.outputs.run == 'true'
-        with:
-          persist-credentials: false
       # The deployed commit, for its chart and its own deploy path (never run with cluster access).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.gate.outputs.run == 'true'

@@ -59,9 +59,9 @@ jobs:
           persist-credentials: false
       # Before anything is built on the bases: a read of the vendors' public signatures, so a digest that
       # the vendor did not sign fails here.
-      - name: Install the pinned cosign
+      - name: Install the pinned cosign and jq
         run: |
-          scripts/tools.sh install cosign
+          scripts/tools.sh install cosign jq
           echo "$PWD/.tools/bin" >> "$GITHUB_PATH"
       - name: Verify the base images' signatures
         run: bash infra/security/local/verify-base-images.sh
@@ -234,6 +234,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Install the pinned jq
+        run: |
+          scripts/tools.sh install jq
+          echo "$PWD/.tools/bin" >> "$GITHUB_PATH"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: platform-${{ matrix.id }}.${{ matrix.slug }}
@@ -280,6 +284,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Install the pinned jq
+        run: |
+          scripts/tools.sh install jq
+          echo "$PWD/.tools/bin" >> "$GITHUB_PATH"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: sbom-${{ matrix.id }}.${{ matrix.slug }}
