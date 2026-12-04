@@ -417,7 +417,7 @@ if [ "$status" = "RED" ] || [ "$status" = "GREEN" ]; then
             else {bad: .} end;
       def repo_loc: if $known[.] then {repo: .} else {untracked: .} end;
       def place(loc): map(. + {_l: (uri | loc)});
-      def kept: map(select(._l.repo) | .locations[0].physicalLocation.artifactLocation = {uri: ($prefix | enc) + ._l.repo} | del(.ruleIndex, ._l));
+      def kept: map(select(._l.repo) | .locations[0].physicalLocation.artifactLocation = {uri: (($prefix | enc) + ._l.repo)} | del(.ruleIndex, ._l));
       ($rs[0] | results) as $r | ($cs[0] | results) as $c
       | ($r | open | place(repo_loc)) as $rp | ($c | open | place(chart_loc)) as $cp
       | [$cj[0] | entries | .results.failed_checks[]? | {check_id, resource, uri: (.file_path | ltrimstr("/") | enc | chart_loc | .repo)}] as $cf
