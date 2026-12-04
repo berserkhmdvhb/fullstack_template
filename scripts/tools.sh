@@ -15,6 +15,8 @@
 # mise (the first pin) is repo-local and hermetic: its data, cache, state and config live under $TOOLS_DIR/mise, the
 # user's global and system config and every parent directory's config are out of reach, and no GitHub token or usage
 # report is used. The project settings are in mise.toml.
+# jq is pinned because jq releases differ in the syntax they accept: scripts run with .tools/bin first on PATH, so one jq
+# runs everywhere (tests/scripts/jq-pin.bats checks it).
 # Sibling of infra/security/tools-install.sh (security scanners); this one is for developer tools.
 # uv keeps its cache and its Pythons under $TOOLS_DIR/uv, so nothing is written outside the repository.
 # Env overrides (used by the tests): PINS, TOOLS_DIR, TOOLS_PROTO (curl --proto, default =https).
@@ -27,7 +29,7 @@ TOOLS_DIR="${TOOLS_DIR:-$ROOT/.tools}"
 DRY_RUN=false # only --dry-run sets it
 # The tools mise installs, in install order (uv before the Python tools that use it).
 MISE_TOOLS="node pnpm uv zizmor prek helm3 helm4 kubectl kubectl-floor kind kubeconform promtool ct helm-unittest actionlint hadolint
-  gitleaks squawk oasdiff cosign kyverno yq bats shellcheck lychee"
+  gitleaks squawk oasdiff cosign kyverno yq jq bats shellcheck lychee"
 TMP="" PART=""
 
 # The environment every mise run gets; it overrides whatever the caller has set. No other MISE_ variable gets
@@ -100,6 +102,7 @@ mise_spec() {
     cosign) echo "aqua:sigstore/cosign cosign" ;;
     kyverno) echo "aqua:kyverno/kyverno kyverno" ;;
     yq) echo "aqua:mikefarah/yq yq" ;;
+    jq) echo "aqua:jqlang/jq jq" ;;
     bats) echo "aqua:bats-core/bats-core bats" ;;
     shellcheck) echo "aqua:koalaman/shellcheck shellcheck" ;;
     lychee) echo "aqua:lycheeverse/lychee lychee" ;;

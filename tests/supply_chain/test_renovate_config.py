@@ -609,6 +609,7 @@ MISE_RULES = [
     ("node stays on", "matchPackageNames", "core:node"),
     ("pnpm:", "matchDepNames", "aqua:pnpm/pnpm"),
     ("lychee:", "matchDepNames", "aqua:lycheeverse/lychee"),
+    ("jq:", "matchDepNames", "aqua:jqlang/jq"),
     (LEAVES, "matchDepNames", "aqua:kubernetes/kubernetes/kubectl"),
     (LEAVES, "matchDepNames", "helm3"),
     (LEAVES, "matchDepNames", "helm4"),

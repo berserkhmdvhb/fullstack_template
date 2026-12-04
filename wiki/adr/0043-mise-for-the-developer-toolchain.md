@@ -67,6 +67,7 @@ Where a column says "alias", the tool name is a `[tool_alias]` of the same backe
 | `cosign` | `aqua:sigstore/cosign` | Checksum, cosign signature. |
 | `kyverno` | `aqua:kyverno/kyverno` | Checksum, cosign signature. |
 | `yq` | `aqua:mikefarah/yq` | Checksum, cosign signature. The asset is the bare binary, not the archive the row pins today; its sha256 equals the vendor's `checksums`. |
+| `jq` | `aqua:jqlang/jq` | Checksum (digest), GitHub attestation. Pinned because jq releases differ in the syntax they accept. |
 | `bats` | `aqua:bats-core/bats-core` | Checksum: the same GitHub tag archive as today, hashed when locked; no vendor checksum exists, as today. |
 | `shellcheck` | `aqua:koalaman/shellcheck` | Checksum (digest); no vendor file, as today. The asset is the `.tar.xz`. |
 | `lychee` | `aqua:lycheeverse/lychee` | Checksum (digest, equal to the `.sha256` beside the asset). |
