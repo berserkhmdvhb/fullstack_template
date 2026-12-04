@@ -45,8 +45,15 @@ flowchart TB
 DATABASE_URL=postgresql+asyncpg://user:password@host:5432/dbname
 
 # SQLite (development fallback)
-# Used automatically when DATABASE_URL is not set
+# Used automatically when neither a URL nor DB_HOST is set
 ```
+
+Without `TEST_DATABASE_URL` or `DATABASE_URL`, setting `DB_HOST` builds the URL: `postgresql+asyncpg`
+from `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` and `DB_PASSWORD`, with the password escaped (any
+character works). An unset `DB_PASSWORD` builds a URL without one (Cloud SQL IAM authentication).
+The Helm chart uses this form: the host, port and name come from the ConfigMap, and the user and
+password are files of the app Secret under `SECRETS_DIR` (see
+[Environment variables](environment-variables.md)).
 
 ### Docker Compose
 
@@ -100,7 +107,7 @@ one**, so every timestamp the API returns carries an explicit offset.
 # src/your_service_name/backend/db/engine.py
 
 def _resolve_database_url(settings: Settings) -> str:
-    """TEST_DATABASE_URL > DATABASE_URL > SQLite fallback (settings.SQLITE_PATH)"""
+    """TEST_DATABASE_URL > DATABASE_URL > the DB_HOST parts > SQLite fallback (settings.SQLITE_PATH)"""
     url = settings.database_url
     if url:
         return url
@@ -381,7 +388,7 @@ Client role through Workload Identity.
 - **Render checks.** The proxy needs `postgresql.enabled=false` (the host is `127.0.0.1`, the in-cluster
   database would be unused) and `config.DB_SSLMODE` unset or `disable`: the proxy encrypts to Cloud SQL, the hop
   to loopback is local, and a verifying mode fails against the plaintext listener (production's `verify-full`
-  must be overridden). The backend's production check accepts `disable` because its `DATABASE_URL` names a
+  must be overridden). The backend's production check accepts `disable` because its database URL (built from `DB_HOST`) names a
   loopback host (`_is_loopback_database`); the Job's runner applies the same check.
 - **Startup.** The sidecar runs with `--health-check`, `--http-port` (`cloudSqlProxy.healthPort`) and
   `--http-address=0.0.0.0` (the kubelet probes the Pod IP) and has a startup probe on `/startup`, so the main
@@ -520,8 +527,9 @@ stringData:
 ```
 
 Point the chart at the managed database via `values.production.yaml` — the chart renders `DB_HOST`
-(and the `:5432` egress allow when `externalDatabase.egressCIDR` is set) from these values; the app
-assembles `DATABASE_URL` from `DB_HOST`/`DB_USER`/`DB_PASSWORD`/`DB_NAME` at runtime:
+(and the `:5432` egress allow when `externalDatabase.egressCIDR` is set) from these values; the
+backend builds its database URL at runtime from `DB_HOST`, `DB_PORT` and `DB_NAME` (ConfigMap) and
+the `DB_USER` and `DB_PASSWORD` files of the app Secret:
 
 ```yaml
 # charts/your-service-name/values.production.yaml

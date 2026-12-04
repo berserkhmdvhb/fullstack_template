@@ -210,11 +210,11 @@ cmd_render() {
   render_manifests                       # sets RENDER_STDOUT / RENDER_STDERR
   local out="${RENDER_STDOUT}"
 
-  local n_ss n_root n_dburl n_warn
+  local n_ss n_root n_secrets n_warn
   # grep -c exits 1 on zero matches; `|| true` keeps a zero count from tripping set -e.
   n_ss="$(printf '%s' "${out}" | grep -c '^kind: StatefulSet$' || true)"
   n_root="$(printf '%s' "${out}" | grep -c 'runAsUser: 999$' || true)"
-  n_dburl="$(grep -c 'postgresql+asyncpg' <<<"${out}" || true)"
+  n_secrets="$(grep -c 'SECRETS_DIR' <<<"${out}" || true)"
   # Count only Helm's own warnings (stderr), not substrings inside rendered values.
   n_warn="$(printf '%s' "${RENDER_STDERR}" | grep -ic 'warn' || true)"
 
@@ -234,10 +234,10 @@ cmd_render() {
     else                         record "StatefulSet absent (managed DB)" FAIL  "unexpected StatefulSet count=${n_ss}"; fi
     record "non-root Postgres (999)" WARN "managed DB — no in-cluster Postgres to check"
   fi
-  # DATABASE_URL carries the postgresql+asyncpg scheme for every env (the scheme is
-  # baked into chart.databaseURL), so this holds whether the DB is bundled or external.
-  if [ "${n_dburl}" -ge 1 ]; then record "DATABASE_URL is Postgres" PASS  "postgresql+asyncpg ×${n_dburl}"
-  else                            record "DATABASE_URL is Postgres" FAIL  "no postgresql+asyncpg DATABASE_URL"; fi
+  # The backend and the migration read the app Secret as files under SECRETS_DIR and build the
+  # postgresql+asyncpg URL from DB_HOST and the files, bundled DB or external.
+  if [ "${n_secrets}" -ge 1 ]; then record "app Secret mounted as files" PASS  "SECRETS_DIR ×${n_secrets}"
+  else                              record "app Secret mounted as files" FAIL  "no SECRETS_DIR in the render"; fi
   if [ "${n_warn}" -eq 0 ]; then   record "no render warnings"       PASS  "clean"
   else                             record "no render warnings"       WARN  "${n_warn} warning line(s)"; fi
 
@@ -334,24 +334,25 @@ check_http_contract() {
 }
 
 check_backend_engine() {
-  lib_sep "verify: backend DATABASE_URL + DB engine"
+  lib_sep "verify: backend database URL + DB engine"
   local dburl
-  # The backend image starts no shell: read the variable with its own Python.
+  # The backend image starts no shell: the settings (SECRETS_DIR files included) build the URL, so
+  # read it through them with the image's own Python.
   dburl="$(kubectl exec -n "${NAMESPACE}" deploy/your-service-name-backend -c backend \
-             -- /app/.venv/bin/python -c 'import os; print(os.environ.get("DATABASE_URL", ""))' 2>/dev/null || true)"
-  printf 'DATABASE_URL=%s\n' "$(mask_conn "${dburl}")"
+             -- /app/.venv/bin/python -c 'from your_service_name.backend.settings import Settings; print(Settings().database_url or "")' 2>/dev/null || true)"
+  printf 'database URL=%s\n' "$(mask_conn "${dburl}")"
   local logs
   logs="$(kubectl logs -n "${NAMESPACE}" deploy/your-service-name-backend --tail 60 2>&1 || true)"
   if [[ "${dburl}" == *"postgresql"* ]]; then
     if grep -qi "SQLiteImpl" <<<"${logs}"; then
-      record "backend on Postgres" WARN "DATABASE_URL is postgresql but a SQLiteImpl fallback appeared in logs"
+      record "backend on Postgres" WARN "the database URL is postgresql but a SQLiteImpl fallback appeared in logs"
     else
-      record "backend on Postgres" PASS "DATABASE_URL is postgresql+asyncpg, no SQLite fallback"
+      record "backend on Postgres" PASS "the database URL is postgresql+asyncpg, no SQLite fallback"
     fi
   elif [ -n "${dburl}" ]; then
-    record "backend on Postgres" FAIL "DATABASE_URL is not postgresql: ${dburl}"
+    record "backend on Postgres" FAIL "the database URL is not postgresql: $(mask_conn "${dburl}")"
   else
-    record "backend on Postgres" WARN "could not read DATABASE_URL from the backend pod"
+    record "backend on Postgres" WARN "could not read the database URL from the backend pod"
   fi
   printf '%s\n' "${logs}" | grep -iE "SQLiteImpl|using SQLite|postgresql|asyncpg|Connected to|Traceback|[Ee]rror" | tail -12 || true
 }

@@ -218,7 +218,7 @@ command exits non-zero if anything FAILs, so it doubles as a CI gate.
 4. Runs the `verify` sweep and prints a verdict summary.
 
 `render` is client-side (no cluster needed) — it asserts the **rendered chart** contains the StatefulSet,
-runs Postgres as non-root (UID 999), ships a `postgresql+asyncpg` `DATABASE_URL`, and renders with no
+runs Postgres as non-root (UID 999), mounts the app Secret as files (`SECRETS_DIR`), and renders with no
 template errors. `--dry-run` prints the mutating commands and skips the live-cluster `verify`.
 
 Local-dev secret defaults (override with env vars; they match the bundled dev
@@ -229,7 +229,7 @@ PostgreSQL init creds and what `values.<env>.yaml` supplies):
 | `DEV_DB_USER` | `app` | db-credentials / `username` |
 | `DEV_DB_PASSWORD` | `devpassword` | db-credentials / `password` |
 | `DEV_DB_NAME` | `service_template` | db-credentials / `database` |
-| `DEV_DB_HOST` / `DEV_DB_PORT` | `your-service-name-postgresql` / `5432` | backend/migration `DATABASE_URL` host |
+| `DEV_DB_HOST` / `DEV_DB_PORT` | `your-service-name-postgresql` / `5432` | backend/migration `DB_HOST` and `DB_PORT` |
 
 ### `port-forward.sh`
 Opens `kubectl port-forward` tunnels to every service and **kills them all on

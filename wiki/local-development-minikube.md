@@ -715,9 +715,9 @@ minikube image load your-service-name-backend:local            # Minikube
 
 ```bash
 kubectl logs -n your-service-name-local <pod-name> --previous
-# The backend's environment sources, from its Deployment (the distroless image has no env binary)
+# The backend's environment sources and mounted Secret, from its Deployment (the distroless image has no env binary)
 kubectl get deploy -n your-service-name-local your-service-name-backend \
-  -o jsonpath='{.spec.template.spec.containers[0].envFrom}{"\n"}{.spec.template.spec.containers[0].env}{"\n"}'
+  -o jsonpath='{.spec.template.spec.containers[0].envFrom}{"\n"}{.spec.template.spec.containers[0].env}{"\n"}{.spec.template.spec.volumes}{"\n"}'
 # Migration didn't complete? Re-apply — each upgrade creates a new per-revision Job:
 make deploy HELM_ENV=local HELM_ARGS="--values charts/your-service-name/values.secret.yaml"
 ```

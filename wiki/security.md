@@ -738,7 +738,7 @@ securityContext:
 
 Minimal permissions via ServiceAccount, Role, and RoleBinding
 ([`templates/rbac.yaml`](../charts/your-service-name/templates/rbac.yaml), applied by the admin
-bootstrap). The Role grants no Secrets: the kubelet resolves `secretKeyRef` and `envFrom` itself.
+bootstrap). The Role grants no Secrets: the kubelet mounts the Secret volumes the Pods name (and resolves any `secretKeyRef`) itself.
 
 ```yaml
 # ServiceAccount (serviceAccount.automountServiceAccountToken)
