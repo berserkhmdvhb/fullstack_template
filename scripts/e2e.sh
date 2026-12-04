@@ -49,6 +49,8 @@ set -o errtrace
 source "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
 # shellcheck source=/dev/null
 source "$(dirname "${BASH_SOURCE[0]}")/ci/migration-job-lib.sh"
+# shellcheck source=/dev/null
+source "$(dirname "${BASH_SOURCE[0]}")/ci/secrets-files-lib.sh"
 trap 'lib_err_trap "e2e" "${LINENO}" "${BASH_COMMAND}" "$?"' ERR
 trap 'echo; log_err "interrupted — aborting"; exit 130' INT TERM
 
@@ -210,11 +212,11 @@ cmd_render() {
   render_manifests                       # sets RENDER_STDOUT / RENDER_STDERR
   local out="${RENDER_STDOUT}"
 
-  local n_ss n_root n_secrets n_warn
+  local n_ss n_root secrets_missing n_warn
   # grep -c exits 1 on zero matches; `|| true` keeps a zero count from tripping set -e.
   n_ss="$(printf '%s' "${out}" | grep -c '^kind: StatefulSet$' || true)"
   n_root="$(printf '%s' "${out}" | grep -c 'runAsUser: 999$' || true)"
-  n_secrets="$(grep -c '^ *- name: SECRETS_DIR$' <<<"${out}" || true)"
+  secrets_missing="$(secrets_files_missing <<<"${out}")"
   # Count only Helm's own warnings (stderr), not substrings inside rendered values.
   n_warn="$(printf '%s' "${RENDER_STDERR}" | grep -ic 'warn' || true)"
 
@@ -236,8 +238,8 @@ cmd_render() {
   fi
   # The backend and the migration read the app Secret as files under SECRETS_DIR and build the
   # postgresql+asyncpg URL from DB_HOST and the files, bundled DB or external.
-  if [ "${n_secrets}" -ge 1 ]; then record "app Secret mounted as files" PASS  "SECRETS_DIR env entries ×${n_secrets}"
-  else                              record "app Secret mounted as files" FAIL  "no SECRETS_DIR env entry in the render"; fi
+  if [ -z "${secrets_missing}" ]; then record "app Secret mounted as files" PASS  "backend and migration: SECRETS_DIR + mount"
+  else                                 record "app Secret mounted as files" FAIL  "${secrets_missing//$'\n'/; }"; fi
   if [ "${n_warn}" -eq 0 ]; then   record "no render warnings"       PASS  "clean"
   else                             record "no render warnings"       WARN  "${n_warn} warning line(s)"; fi
 
