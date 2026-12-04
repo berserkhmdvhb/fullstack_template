@@ -576,7 +576,7 @@ the chart keeps them deployable on any storage class:
 - **The credentials are files, not environment variables.** PostgreSQL gets `POSTGRES_USER_FILE`,
   `POSTGRES_PASSWORD_FILE` and `POSTGRES_DB_FILE` (the image reads them) from a read-only projected
   volume at `/run/secrets/postgres`; the backup and verify jobs mount the same values at
-  `/run/secrets/db`, and [`files/db-credentials.sh`](../charts/your-service-name/files/db-credentials.sh)
+  `/run/secrets/db`, and [`files/pg-client-lib.sh`](../charts/your-service-name/files/pg-client-lib.sh)
   (sourced by both) writes the libpq password file in `/tmp` (mode 0600, the password never in argv or the
   environment). The password's source is the same as before (`postgresql.existingSecret`, else the
   synced `<fullname>-db-password`, else `<fullname>-db-credentials`).

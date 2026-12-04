@@ -1,14 +1,14 @@
 #!/usr/bin/env bats
 # -----------------------------------------------------------------------------
-# db-credentials.bats — the snippet the backup and restore-check CronJobs source
-# (charts/<chart>/files/db-credentials.sh): user and database from files, a libpq password file
+# pg-client-lib.bats — the snippet the backup and restore-check CronJobs source
+# (charts/<chart>/files/pg-client-lib.sh): user and database from files, a libpq password file
 # with the password's `\` and `:` escaped, mode 0600, and a named failure for each thing that can go
 # wrong. An empty password is refused with a message (an empty entry would only fail later, in psql, as
 # a login error). Run by POSIX sh (dash or bash here; busybox in the Pod).
 # -----------------------------------------------------------------------------
 
 setup() {
-  SNIPPET="$(dirname "$BATS_TEST_DIRNAME")/../charts/your-service-name/files/db-credentials.sh"
+  SNIPPET="$(dirname "$BATS_TEST_DIRNAME")/../charts/your-service-name/files/pg-client-lib.sh"
   D="$BATS_TEST_TMPDIR"
   printf '%s' 'app_user' > "$D/username"
   printf '%s' 'app_db' > "$D/database"
@@ -118,7 +118,7 @@ setup() {
   chart="$(dirname "$SNIPPET")/.."
   helm template svc "$chart" --set postgresql.enabled=true,postgresql.backup.enabled=true \
     -s templates/pg-client-lib-configmap.yaml > "$D/cm.yaml"
-  yq '.data["db-credentials.sh"]' "$D/cm.yaml" > "$D/rendered.sh"
+  yq '.data["pg-client-lib.sh"]' "$D/cm.yaml" > "$D/rendered.sh"
   run sh -c '. "$1"' _ "$D/rendered.sh"
   [ "$status" -eq 0 ]
   [ "$(od -An -tx1 "$PGPASSFILE" | tr -d ' \n')" = "2a3a2a3a2a3a2a3a705c3a615c5c73735c3a775c5c5c5c7264" ]

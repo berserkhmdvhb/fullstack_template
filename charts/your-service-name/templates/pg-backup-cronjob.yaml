@@ -51,7 +51,7 @@ spec:
                 - -c
                 - |
                   set -euo pipefail
-                  . /pg-lib/db-credentials.sh || exit 1
+                  . /pg-lib/pg-client-lib.sh || exit 1
                   echo "Starting PostgreSQL backup ..."
                   TIMESTAMP=$(date +%Y%m%d-%H%M%S)
                   BACKUP_FILE="/backup/{{ include "chart.name" . }}-${TIMESTAMP}.sql.gz"
@@ -68,7 +68,7 @@ spec:
                   value: {{ include "chart.dbPort" . | quote }}
                 - name: PGPORT
                   value: {{ include "chart.dbPort" . | quote }}
-                # The credentials are files (the volume below); files/db-credentials.sh reads them.
+                # The credentials are files (the volume below); files/pg-client-lib.sh reads them.
                 - name: DB_USER_FILE
                   value: /run/secrets/db/username
                 - name: DB_NAME_FILE

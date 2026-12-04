@@ -78,7 +78,7 @@ spec:
               image: {{ include "chart.image" (dict "image" .Values.postgresql.clientImage) }}
               # The script (files/pg-backup-verify.sh) comes from the ConfigMap, read-only. The snippet
               # first reads the credentials from their files and exports DB_USER, DB_NAME and PGPASSFILE.
-              command: [/bin/sh, -c, ". /pg-lib/db-credentials.sh || exit 1; exec /bin/sh /scripts/pg-backup-verify.sh"]
+              command: [/bin/sh, -c, ". /pg-lib/pg-client-lib.sh || exit 1; exec /bin/sh /scripts/pg-backup-verify.sh"]
               env:
                 - name: VERIFY_STALE_AFTER_SECONDS
                   value: {{ $staleAfter | quote }}
@@ -92,7 +92,7 @@ spec:
                   value: {{ include "chart.dbPort" . | quote }}
                 - name: PGPORT
                   value: {{ include "chart.dbPort" . | quote }}
-                # The credentials are files (the volume below); files/db-credentials.sh reads them.
+                # The credentials are files (the volume below); files/pg-client-lib.sh reads them.
                 - name: DB_USER_FILE
                   value: /run/secrets/db/username
                 - name: DB_NAME_FILE

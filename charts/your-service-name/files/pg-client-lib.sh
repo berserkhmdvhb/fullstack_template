@@ -1,6 +1,6 @@
 # shellcheck shell=sh
 # -----------------------------------------------------------------------------
-# db-credentials.sh — sourced (`. file`) by the backup and the restore-check CronJobs (mounted from
+# pg-client-lib.sh — sourced (`. file`) by the backup and the restore-check CronJobs (mounted from
 # the <fullname>-pg-client-lib ConfigMap), POSIX sh for the client image's busybox.
 # Reads the database's credentials from the mounted Secret files and sets, for libpq and the script:
 #   DB_USER, DB_NAME  from the files named by DB_USER_FILE and DB_NAME_FILE;
