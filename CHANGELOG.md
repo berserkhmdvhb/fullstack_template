@@ -18,7 +18,7 @@ All notable changes to this project, following [Keep a Changelog](https://keepac
 
 - **The release pull request's CI fails until the changelog is cut.** A test compares the manifest's version with the changelog's headings, and cutting the changelog is a step of its own before the merge ([Creating a Release](./wiki/releasing.md#2-cut-the-changelog); [Upgrading](./wiki/template-upgrades.md#upgrading)). Until the changelog is cut, take the Upgrading step above.
 
-- **The README names the image scanners, and the release guide says when a release needs a deploy.** Syft, Grype and Grant are named with when they run; the Kyverno note says what is left to the cluster admin ([Releasing](./wiki/releasing.md#deploys-and-their-switches)). Nothing to do when adopting.
+- **The README names the image scanners, and the release guide says which changes need a deploy and when to switch deploys on.** Syft, Grype and Grant are named with when they run; the Kyverno note says what is left to the cluster admin ([Releasing](./wiki/releasing.md#deploys-and-their-switches)). Nothing to do when adopting.
 
 ### Fixed
 
