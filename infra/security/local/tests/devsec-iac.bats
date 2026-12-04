@@ -2,22 +2,20 @@
 # -----------------------------------------------------------------------------
 # devsec-iac.bats — unit tests for the IaC misconfiguration scan
 # (infra/security/local/scan-iac.sh), the single source shared by the CI
-# `iac_scan` job and `devsec.sh iac`. A stub checkov goes on PATH (via the
-# CHECKOV_BIN seam): it records its argv and writes a minimal SARIF to the first
-# --output-file-path and a JSON record to the second; the JSON summary is driven
-# by CHECKOV_RESOURCES / CHECKOV_FAILED / CHECKOV_EXIT, so a test can drive "0
-# resources parsed" (the false-clean case) or "N resources / a finding". So the
-# scan logic — input enumeration, the multi-framework directory invocation, the
-# SARIF merge, the honest-SKIPPED guard against a false clean, and the advisory
-# (exit-0-on-finding) contract — is tested without installing checkov or a real
-# IaC tree. Each case runs in its own shell, so no state bleeds.
-#
-# Why no Helm-render test: Checkov does not render Helm templates here (its helm
-# framework no-ops, and scanning the rendered manifests aborts — Checkov 3.2.x
-# segfaults on the Deployment/StatefulSet manifests a chart emits), so the script
-# does not render; a Helm-only repo is reported as an honest SKIPPED (see the
-# "0 resources" case below) and the workload is covered by Kubescape (devsec-k8s).
+# `checkov` advisory job and `devsec.sh iac`. A stub checkov goes on PATH (via the
+# CHECKOV_BIN seam). It parses its arguments the way the real tool does: each `-o`
+# format takes the next entry of the comma-separated --output-file-path list, the
+# LAST --output-file-path wins, and nothing goes to stdout. CHECKOV_MODE picks the
+# JSON the real tool writes: `list` (several frameworks), `object` (one framework),
+# `flat` (a scan that found nothing), `none` (no file), `invalid` (not JSON).
+# CHECKOV_URIS are the SARIF locations of the failed checks. So the scan logic —
+# the single invocation, reading the files from where checkov writes them, counts
+# from a list or an object, the SKIPPED / RED / GREEN / ERROR verdicts, the SARIF
+# path mapping and fingerprints, and the advisory exit code — is tested without
+# installing checkov. Each case runs in its own shell, so no state bleeds (which
+# is why a test may export the stub's knobs: shellcheck's SC2030/SC2031 do not apply).
 # -----------------------------------------------------------------------------
+# shellcheck disable=SC2030,SC2031
 
 setup() {
   SCRIPT="$(dirname "$BATS_TEST_DIRNAME")/scan-iac.sh"
@@ -27,31 +25,50 @@ setup() {
   BASE_PATH="$PATH"
 }
 
-# _stub_checkov EXIT — a stub checkov: append its argv to $CHECKOV_ARGV, write a
-# minimal SARIF to the first --output-file-path and a JSON record to the second
-# (paired positionally), and exit $1. The JSON summary is driven by the env the
-# test sets (CHECKOV_RESOURCES / CHECKOV_FAILED / CHECKOV_PASSED), so a test can
-# drive "0 resources parsed" (the false-clean case) or "N resources / a finding".
+# _stub_checkov EXIT — a stub checkov that behaves like the real one (see the header)
+# and exits $1.
 _stub_checkov() {
   local bindir="$BATS_TEST_TMPDIR/bin"
   mkdir -p "$bindir"
   cat > "$bindir/checkov" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$CHECKOV_ARGV"
-# Collect the --output-file-path targets in order: SARIF first, JSON second.
-paths=(); prev=""
+pwd >> "$CHECKOV_PWD"
+fmts=(); paths=(); prev=""
 for a in "$@"; do
-  [ "$prev" = "--output-file-path" ] && paths+=("$a")
+  case "$prev" in
+    -o) fmts+=("$a") ;;
+    --output-file-path) IFS=, read -ra paths <<< "$a" ;;   # the last flag wins
+  esac
   prev="$a"
 done
-[ -n "${paths[0]:-}" ] && printf '%s' '{"version":"2.1.0","runs":[{"results":[]}]}' > "${paths[0]}"
-[ -n "${paths[1]:-}" ] && printf '{"summary":{"passed":%s,"failed":%s,"skipped":0,"parsing_errors":0,"resource_count":%s,"checkov_version":"0.0.0"},"results":{"passed_checks":[],"failed_checks":[],"skipped_checks":[],"parsing_errors":[]}}' "${CHECKOV_PASSED:-1}" "${CHECKOV_FAILED:-0}" "${CHECKOV_RESOURCES:-1}" > "${paths[1]}"
+mode="${CHECKOV_MODE:-list}"
+# shellcheck disable=SC2086
+sarif="$(jq -nc '$ARGS.positional | {version:"2.1.0",runs:[{tool:{driver:{name:"Checkov",rules:[]}},results:map({ruleId:"CKV_K8S_1",level:"error",message:{text:"m"},locations:[{physicalLocation:{artifactLocation:{uri:.},region:{startLine:3,endLine:9,snippet:{text:"x"}}}}]})}]}' --args ${CHECKOV_URIS:-})"
+# shellcheck disable=SC2086
+failed="$(jq -nc '$ARGS.positional | map({check_id:"CKV_K8S_1",file_path:("/" + sub("^tmp[^/]*/"; "")),file_line_range:[3,9],resource:("Pod.default." + .)})' --args ${CHECKOV_URIS:-})"
+n="$(jq 'length' <<< "$failed")"
+case "$mode" in
+  list)    json="$(jq -nc --argjson f "$failed" --argjson n "$n" '[{check_type:"kubernetes",results:{failed_checks:$f},summary:{passed:4,failed:$n,skipped:0,parsing_errors:0,resource_count:2}},{check_type:"helm",results:{failed_checks:[]},summary:{passed:6,failed:0,skipped:0,parsing_errors:0,resource_count:3}}]')" ;;
+  object)  json="$(jq -nc --argjson f "$failed" --argjson n "$n" '{check_type:"kubernetes",results:{failed_checks:$f},summary:{passed:4,failed:$n,skipped:0,parsing_errors:0,resource_count:2}}')" ;;
+  flat)    json='{"passed":0,"failed":0,"skipped":0,"parsing_errors":0,"resource_count":0,"checkov_version":"0.0.0"}' ;;
+  invalid) json='this is not json' ;;
+  none)    exit "${CHECKOV_EXIT:-0}" ;;
+esac
+for i in "${!fmts[@]}"; do
+  [ -n "${paths[$i]:-}" ] || continue
+  case "${fmts[$i]}" in
+    sarif) printf '%s' "$sarif" > "${paths[$i]}" ;;
+    json)  printf '%s' "$json" > "${paths[$i]}" ;;
+  esac
+done
 exit "${CHECKOV_EXIT:-0}"
 EOF
   chmod +x "$bindir/checkov"
   export CHECKOV_BIN="$bindir/checkov"
-  export CHECKOV_EXIT="${1:-0}"          # the finding path: _stub_checkov 2 makes the pass exit 2
+  export CHECKOV_EXIT="${1:-0}"          # the finding path: _stub_checkov 1 makes the pass exit 1
   export CHECKOV_ARGV="$BATS_TEST_TMPDIR/checkov.argv"; : > "$CHECKOV_ARGV"
+  export CHECKOV_PWD="$BATS_TEST_TMPDIR/checkov.pwd"; : > "$CHECKOV_PWD"
   export PATH="$bindir:$BASE_PATH"
 }
 
@@ -116,6 +133,9 @@ _repo() {
     printf '%s\n' "name: your-service-name"
     printf '%s\n' "version: 0.1.0"
   } > "$root/Chart.yaml"
+  mkdir -p "$root/charts/c/templates" "$root/deploy"
+  printf '%s\n' "kind: Pod" > "$root/charts/c/templates/a.yaml"
+  printf '%s\n' "kind: Pod" > "$root/deploy/x.yaml"
   printf '%s' "$root"
 }
 
@@ -128,41 +148,69 @@ _repo_none() {
   printf '%s' "$root"
 }
 
-@test "iac scans the repo tree multi-framework, writes a merged SARIF + JSON, exits 0 GREEN" {
+# _status — the verdict in the report.
+_status() { yq -r '.status' "$SEC_OUTPUT_DIR/iac/report.json"; }
+
+@test "one invocation, all four frameworks, the files where checkov writes them, a short summary instead of the JSON, GREEN" {
   SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
   _stub_checkov 0
   root="$(_repo)"
   run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
   [ "$status" -eq 0 ]
-  # directory scan (-d) over the repo root, all four frameworks.
-  grep -qF -- '-d' "$CHECKOV_ARGV"
-  grep -qF 'terraform' "$CHECKOV_ARGV"
-  grep -qF 'cloudformation' "$CHECKOV_ARGV"
-  grep -qF 'kubernetes' "$CHECKOV_ARGV"
-  grep -qF 'helm' "$CHECKOV_ARGV"
-  # vendored deps + VCS metadata are skipped (no third-party noise), mirroring the
-  # has_iac detection's node_modules/.git exclusion.
-  grep -qF -- '--skip-path node_modules' "$CHECKOV_ARGV"
-  grep -qF -- '--skip-path .git' "$CHECKOV_ARGV"
-  # both records written; the merged SARIF is a 2.1.0 SARIF doc.
-  [ -s "$SEC_OUTPUT_DIR/iac/report.json" ]
+  # exactly one scan, run inside the repo root over its tree (relative paths in the SARIF).
+  [ "$(grep -c . "$CHECKOV_ARGV")" -eq 1 ]
+  [ "$(<"$CHECKOV_PWD")" = "$(cd "$root" && pwd)" ]
+  grep -qF -- '-d .' "$CHECKOV_ARGV"
+  for fw in terraform cloudformation kubernetes helm; do grep -qF "$fw" "$CHECKOV_ARGV"; done
+  # one --output-file-path with the two files as a comma-separated list, one per -o format.
+  [ "$(grep -o -- '--output-file-path' "$CHECKOV_ARGV" | wc -l)" -eq 1 ]
+  grep -qF -- "-o sarif -o json --output-file-path $SEC_OUTPUT_DIR/iac/iac.sarif.json,$SEC_OUTPUT_DIR/iac/checkov.json" "$CHECKOV_ARGV"
+  # the skip patterns are anchored: a bare `.git` also matches a checkout path such as /work/my-github-repo.
+  grep -qF -- '--skip-path /node_modules$' "$CHECKOV_ARGV"
+  grep -qF -- '--skip-path /\.git$' "$CHECKOV_ARGV"
+  [ -s "$SEC_OUTPUT_DIR/iac/iac.sarif.json" ]
+  [ -s "$SEC_OUTPUT_DIR/iac/checkov.json" ]
   [ "$(yq -r '.version' "$SEC_OUTPUT_DIR/iac/iac.sarif")" = "2.1.0" ]
-  [ "$(yq -r '.status' "$SEC_OUTPUT_DIR/iac/report.json")" = "GREEN" ]
-  [ "$(yq -r '.resources_scanned' "$SEC_OUTPUT_DIR/iac/report.json")" -ge 1 ]
+  [ "$(_status)" = "GREEN" ]
+  [ "$(yq -r '.resources_scanned' "$SEC_OUTPUT_DIR/iac/report.json")" -eq 5 ]   # 2 + 3, summed over the list
   [[ "$output" == *"iac-scan clean"* ]]
+  [[ "$output" != *'"check_type"'* ]]                                           # not the whole JSON
 }
 
-@test "a finding (checkov exits non-zero) still writes the reports and exits 0 — advisory, not a gate" {
+@test "a finding (list JSON, checkov exits 1) is RED, written to the reports, exit 0 — advisory, not a gate" {
   SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
-  _stub_checkov 2
+  _stub_checkov 1
+  export CHECKOV_URIS="deploy/x.yaml charts/c/templates/a.yaml"
   root="$(_repo)"
   run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
-  [ "$status" -eq 0 ]                       # advisory: a finding never blocks
-  [ -s "$SEC_OUTPUT_DIR/iac/report.json" ]  # report written despite the finding
-  [ -s "$SEC_OUTPUT_DIR/iac/iac.sarif" ]
-  [ "$(yq -r '.status' "$SEC_OUTPUT_DIR/iac/report.json")" = "RED" ]
-  [ "$(yq -r '.resources_scanned' "$SEC_OUTPUT_DIR/iac/report.json")" -ge 1 ]
+  [ "$status" -eq 0 ]
+  [ "$(_status)" = "RED" ]
+  [ "$(yq -r '.resources_scanned' "$SEC_OUTPUT_DIR/iac/report.json")" -eq 5 ]
+  [ "$(yq -r '.failed' "$SEC_OUTPUT_DIR/iac/report.json")" -eq 2 ]
+  [ "$(jq '[.runs[].results[]] | length' "$SEC_OUTPUT_DIR/iac/iac.sarif")" -eq 2 ]
   [[ "$output" == *"advisory"* ]]
+}
+
+@test "a finding (object JSON, one framework) is RED too" {
+  SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
+  _stub_checkov 1
+  export CHECKOV_MODE=object CHECKOV_URIS="deploy/x.yaml"
+  root="$(_repo)"
+  run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
+  [ "$status" -eq 0 ]
+  [ "$(_status)" = "RED" ]
+  [ "$(yq -r '.resources_scanned' "$SEC_OUTPUT_DIR/iac/report.json")" -eq 2 ]
+  [ "$(yq -r '.failed' "$SEC_OUTPUT_DIR/iac/report.json")" -eq 1 ]
+}
+
+@test "object JSON, nothing failed, exit 0 is GREEN" {
+  SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
+  _stub_checkov 0
+  export CHECKOV_MODE=object
+  root="$(_repo)"
+  run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
+  [ "$status" -eq 0 ]
+  [ "$(_status)" = "GREEN" ]
 }
 
 @test "no IaC present degrades to an honest SKIPPED verdict — exits 0, no hard-die, no false clean" {
@@ -171,7 +219,7 @@ _repo_none() {
   root="$(_repo_none)"
   run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
   [ "$status" -eq 0 ]
-  [ "$(yq -r '.status' "$SEC_OUTPUT_DIR/iac/report.json")" = "SKIPPED" ]
+  [ "$(_status)" = "SKIPPED" ]
   [[ "$output" == *"SKIPPED"* ]]
   # a skip still writes the empty Merged SARIF, so the code scanning upload has a file in CI
   [ -s "$SEC_OUTPUT_DIR/iac/iac.sarif" ]
@@ -180,22 +228,89 @@ _repo_none() {
   [ ! -s "$CHECKOV_ARGV" ]
 }
 
-@test "IaC present but Checkov extracts 0 resources (a Helm-only repo) degrades to an honest SKIPPED — not a false GREEN" {
+@test "checkov ran and found 0 resources (the empty flat JSON) is SKIPPED — nothing to scan, exit 0, not a false GREEN" {
   SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
   _stub_checkov 0
-  # Checkov reports 0 resources (it does not render the chart's templates): the
-  # script must NOT call this GREEN — this is the false-clean the fix guards against.
-  export CHECKOV_RESOURCES=0
+  export CHECKOV_MODE=flat
   root="$(_repo)"
   run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
   [ "$status" -eq 0 ]
-  [ "$(yq -r '.status' "$SEC_OUTPUT_DIR/iac/report.json")" = "SKIPPED" ]
+  [ "$(_status)" = "SKIPPED" ]
   [ "$(yq -r '.resources_scanned' "$SEC_OUTPUT_DIR/iac/report.json")" = "0" ]
-  [[ "$output" == *"SKIPPED"* ]]
-  [[ "$output" == *"Kubescape"* ]]                          # points at the tool that covers it
-  [[ "$output" != *"ERROR @"* ]]                            # did not hard-die via trap_err
-  # the directory scan ran once (has_iac was true), it just found nothing to check.
-  [ "$(grep -c . "$CHECKOV_ARGV")" -eq 1 ]
+  [[ "$output" == *"nothing to scan"* ]]
+  [[ "$output" != *"ERROR @"* ]]
+}
+
+@test "checkov ran but left no result file is a tool error: status ERROR, exit 1 (the convention of the DAST wrapper and security.yml)" {
+  SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
+  _stub_checkov 0
+  export CHECKOV_MODE=none
+  root="$(_repo)"
+  run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
+  [ "$status" -eq 1 ]
+  [ "$(_status)" = "ERROR" ]
+  [[ "$output" == *"tool error"* ]]
+}
+
+@test "invalid JSON is a tool error: status ERROR, exit 1" {
+  SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
+  _stub_checkov 0
+  export CHECKOV_MODE=invalid
+  root="$(_repo)"
+  run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
+  [ "$status" -eq 1 ]
+  [ "$(_status)" = "ERROR" ]
+}
+
+@test "a crash (exit 139, no files) is a tool error: status ERROR, exit 1" {
+  SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
+  _stub_checkov 139
+  export CHECKOV_MODE=none
+  root="$(_repo)"
+  run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
+  [ "$status" -eq 1 ]
+  [ "$(_status)" = "ERROR" ]
+  [[ "$output" == *"exit 139"* ]]
+}
+
+@test "a crash that left a result behind (exit 139 with readable JSON) is still a tool error" {
+  SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
+  _stub_checkov 139
+  root="$(_repo)"
+  run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
+  [ "$status" -eq 1 ]
+  [ "$(_status)" = "ERROR" ]
+}
+
+@test "SARIF locations are repository-relative file paths: absolute and temp-dir prefixes are mapped, the unmappable are dropped and counted" {
+  SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
+  _stub_checkov 1
+  root="$(_repo)"
+  export CHECKOV_URIS="deploy/x.yaml tmpAb12/charts/c/templates/a.yaml /srv/build/r/deploy/x.yaml tmpZz/nowhere/gone.yaml file:///etc/passwd ../outside.yaml"
+  run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
+  [ "$status" -eq 0 ]
+  sarif="$SEC_OUTPUT_DIR/iac/iac.sarif"
+  [ "$(jq '[.runs[].results[]] | length' "$sarif")" -eq 3 ]
+  # every uri: relative, no scheme, a real file in the repository
+  while IFS= read -r u; do
+    [[ "$u" != /* && "$u" != *://* && "$u" != *..* ]]
+    [ -f "$root/$u" ]
+  done < <(jq -r '.runs[].results[].locations[].physicalLocation.artifactLocation.uri' "$sarif")
+  [ "$(yq -r '.dropped_results' "$SEC_OUTPUT_DIR/iac/report.json")" -eq 3 ]
+  [[ "$output" == *"dropped 3"* ]]                                  # logged, never silent
+}
+
+@test "every kept result has a stable fingerprint: the same across runs, different per resource" {
+  SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
+  _stub_checkov 1
+  root="$(_repo)"
+  export CHECKOV_URIS="deploy/x.yaml charts/c/templates/a.yaml"
+  bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root" >/dev/null 2>&1
+  first="$(jq -c '[.runs[].results[].partialFingerprints]' "$SEC_OUTPUT_DIR/iac/iac.sarif")"
+  bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root" >/dev/null 2>&1
+  [ "$first" = "$(jq -c '[.runs[].results[].partialFingerprints]' "$SEC_OUTPUT_DIR/iac/iac.sarif")" ]
+  [ "$(jq '[.runs[].results[] | select(.partialFingerprints | length == 1)] | length' "$SEC_OUTPUT_DIR/iac/iac.sarif")" -eq 2 ]
+  [ "$(jq '[.runs[].results[].partialFingerprints[]] | unique | length' "$SEC_OUTPUT_DIR/iac/iac.sarif")" -eq 2 ]
 }
 
 @test "tool unavailable (pip install fails) degrades to an honest SKIPPED verdict — exits 0, no hard-die, no false clean" {

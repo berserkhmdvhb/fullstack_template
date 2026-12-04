@@ -3,7 +3,7 @@
 # scan-iac.sh — Infrastructure-as-Code misconfiguration scan with Checkov.
 #
 # Checkov (bridgecrewio/checkov) is the IaC *policy* layer: it scans Terraform,
-# CloudFormation and raw Kubernetes manifests against a catalog of security
+# CloudFormation, raw Kubernetes manifests and Helm charts against a catalog of security
 # best-practice checks (the CIS benchmarks, and the NSA-CISA hardening guidance
 # that Kubescape enforces at the workload level — see
 # wiki/supply-chain-tooling-assessment.md for the Checkov<->Kubescape division).
@@ -14,18 +14,25 @@
 # This is the SINGLE SOURCE OF TRUTH for the IaC scan: the CI `iac_scan` job and
 # the local `devsec.sh iac` command both call it, so CI and a laptop never drift.
 #
-# Advisory (exit 0): an IaC misconfiguration is reported, not a hard gate — the
-# CI job is allow_failure: true. A non-zero scan exit is captured as the verdict
-# and the reports are still written first.
+# Advisory: an IaC misconfiguration is reported (RED), not a hard gate (exit 0), and the
+# reports are still written. A tool error is not advisory: when Checkov ran but left no
+# readable result (or crashed) the status is ERROR and the exit code 1, as in scan-dast.sh,
+# so the CI job fails instead of reading "nothing found". SKIPPED is only for "nothing to
+# scan" and "tool not available".
 #
-# Scope note — Helm charts: Checkov reads Terraform / CloudFormation / raw K8s
-# YAML directly. It does NOT render Helm `{{ .Values.* }}` templates (its own
-# `helm` framework no-ops in this environment, and scanning the rendered manifests
-# with the `kubernetes` framework aborts — Checkov 3.2.x segfaults on the
-# Deployment/StatefulSet manifests every real chart emits). So a repo whose only
-# IaC is a Helm chart yields 0 scannable resources: this step reports that as an
-# honest SKIPPED (never a false GREEN), and the workload posture is covered by
-# Kubescape (the k8s_scan job), which parses Helm charts natively.
+# Scope note — Helm charts: the `helm` framework renders the chart's templates itself,
+# with the `helm` binary (it must be on PATH, any 3.x). Without the binary the framework
+# silently yields no results: the scan then covers the other frameworks only, and a
+# chart-only repository reads as 0 resources (SKIPPED). Kubescape (the k8s_scan job)
+# also parses the chart, so a chart finding can appear in both scanners.
+#
+# SARIF: Checkov names Helm results by a rendered path (with a temporary prefix, or the
+# absolute scan path) and its line numbers are the rendered manifest's, not the
+# template's. The merged SARIF keeps only results whose file is in the repository (the
+# location is mapped to the repository-relative path; the rest are dropped and counted
+# in the log and the report), gives Helm results line 1 (the rendered lines do not match
+# the template), adds a fingerprint (rule, file, resource) and keeps at most 5000 results
+# (code scanning shows no more per run; the cap is logged).
 #
 # Usage: scan-iac.sh [SEC_OUTPUT_DIR] [PROJECT_ROOT]
 #   SEC_OUTPUT_DIR  security output dir  (default: config.yaml output.base)
@@ -44,10 +51,10 @@ usage() {
   cat <<'USAGE'
 Usage: scan-iac.sh [SEC_OUTPUT_DIR] [PROJECT_ROOT]
 
-IaC misconfiguration scan (Checkov) over Terraform / CloudFormation / raw K8s.
-Helm charts are not rendered here (Checkov can't extract resources from them);
-the workload is scanned by Kubescape (devsec.sh k8s).
-Advisory: a misconfiguration is reported, not a hard gate (exit 0).
+IaC misconfiguration scan (Checkov) over Terraform / CloudFormation / raw K8s / Helm.
+Helm charts are rendered by Checkov's helm framework, which needs the helm binary.
+Advisory: a misconfiguration is reported, not a hard gate (exit 0); a Checkov run that
+leaves no readable result is a tool error (status ERROR, exit 1).
 
   SEC_OUTPUT_DIR  security output dir  (default: config.yaml output.base)
   PROJECT_ROOT    repo root            (default: this script's ../..)
@@ -85,7 +92,10 @@ RUSTC_BIN="${RUSTC_BIN:-rustc}"                          # overridable: the test
 CK_FRAMEWORKS=(terraform cloudformation kubernetes helm)
 # Never scan vendored third-party deps or VCS metadata: not the repo's IaC and only
 # adds noise. Mirrors the node_modules/.git exclusion in the has_iac detection above.
-CK_SKIP=(--skip-path node_modules --skip-path .git)
+# The patterns are regular expressions matched against the absolute path of every entry, so
+# a bare `.git` would also skip everything under a checkout such as /work/my-github-repo;
+# anchor them to a whole directory name.
+CK_SKIP=(--skip-path '/node_modules$' --skip-path '/\.git$')
 
 lib_banner "scan-iac" "IaC misconfiguration scan (Checkov)"
 
@@ -134,8 +144,8 @@ fi
 # SKIPPED — the *current* template state — rather than running an empty scan or
 # falsely reporting GREEN. Excludes node_modules + .git so a recursive scan of the
 # repo tree does not pull in third-party noise. `Chart.yaml` counts as IaC so a
-# Helm-only repo reaches the scan (and is then reported SKIPPED for 0 resources,
-# not silently — see the verdict), since Kubescape owns the chart workload scan.
+# Helm-only repo reaches the scan (and is reported SKIPPED if it yields 0 resources,
+# not silently — see the verdict).
 has_iac=0
 # Each test reads a captured value, never a pipe: a reader that stops early could kill a still-
 # writing find with SIGPIPE under pipefail. The first find stops at its first hit (-print -quit);
@@ -153,56 +163,107 @@ if [[ "$has_iac" -eq 0 ]]; then
 fi
 
 # ---------- Scan (directory scan, multi-framework) ---------------------------
-# One invocation writes both the SARIF and the JSON. A misconfiguration exits
-# non-zero — capture it as the verdict, still write both reports, via an `if` so
-# `set -e`/ERR does not abort first. Checkov can also ABORT (e.g. segfault on some
-# K8s manifests) and write no output at all; that is captured the same way (a
-# non-zero exit) and, since the JSON is then absent/empty, the verdict below reads
-# it as 0 resources — an advisory scan must never hard-die on a tool crash.
-mkdir -p "$OUT_DIR"
-sarif="${OUT_DIR}/iac.sarif.json"
-ck_json="${OUT_DIR}/checkov.json"
+# One invocation writes both files: `-o sarif -o json` takes the comma-separated
+# --output-file-path list, one entry per format in order (a second --output-file-path
+# would replace the first). Run from the repo root over `.` so the SARIF names files
+# relative to it. A misconfiguration exits 1 — captured as the verdict, via an `if` so
+# `set -e`/ERR does not abort first. Checkov can also ABORT (e.g. segfault) and leave no
+# result: a non-zero exit with no readable JSON is read below as a tool error.
+out_abs="$(cd "$OUT_DIR" && pwd)"
+[[ "$out_abs" != *,* ]] || die "the output dir path must not contain a comma (Checkov's --output-file-path is a comma-separated list): ${out_abs}"
+sarif="${out_abs}/iac.sarif.json"
+ck_json="${out_abs}/checkov.json"
 report="${OUT_DIR}/report.json"
-_show_run "$CHECKOV_BIN" -d "$ROOT" --framework "${CK_FRAMEWORKS[@]}" \
-  "${CK_SKIP[@]}" -o sarif --output-file-path "$sarif" -o json --output-file-path "$ck_json"
-if run "$CHECKOV_BIN" -d "$ROOT" --framework "${CK_FRAMEWORKS[@]}" \
-      "${CK_SKIP[@]}" -o sarif --output-file-path "$sarif" -o json --output-file-path "$ck_json"; then
+rm -f "$sarif" "$ck_json"
+ck_args=(-d . --framework "${CK_FRAMEWORKS[@]}" "${CK_SKIP[@]}" -o sarif -o json --output-file-path "${sarif},${ck_json}")
+_show_run "$CHECKOV_BIN" "${ck_args[@]}"
+if (cd "$ROOT" && run "$CHECKOV_BIN" "${ck_args[@]}"); then
   ck_rc=0
 else
   ck_rc=$?
 fi
 
+# ---------- Read the result --------------------------------------------------
+# The JSON is a list (one entry per framework that ran) or one object, and a scan that
+# found nothing writes a bare summary; each entry has .summary or is the summary itself.
+# Counts are summed. Anything unreadable is "no result" (status ERROR below).
+resource_count=0; failed_count=0; parse_count=0; readable=0
+if [ -s "$ck_json" ] && counts="$(jq -r '[(if type == "array" then .[] else . end) | (.summary // .)]
+      | [(map(.resource_count // 0) | add // 0), (map(.failed // 0) | add // 0), (map(.parsing_errors // 0) | add // 0)] | @tsv' "$ck_json" 2>/dev/null)"; then
+  read -r resource_count failed_count parse_count <<< "$counts"
+  readable=1
+  [[ "$resource_count" =~ ^[0-9]+$ && "$failed_count" =~ ^[0-9]+$ && "$parse_count" =~ ^[0-9]+$ ]] || readable=0
+fi
+# One line per framework instead of the whole JSON on stdout.
+if [ "$readable" -eq 1 ]; then
+  jq -r '(if type == "array" then .[] else . end) | "checkov \(.check_type // "scan"): \((.summary // .).resource_count // 0) resource(s), \((.summary // .).failed // 0) failed, \((.summary // .).passed // 0) passed"' "$ck_json" >&2 || true
+fi
+
 # ---------- Merge SARIF into one SARIF report (grype/osv pattern) --------
 # Overwrite the empty Merged SARIF (written up-front, so it also exists on the
-# SKIPPED paths) with the scan's SARIF when the scan produced one.
-if [ -s "$sarif" ]; then
-  jq -s '{version:"2.1.0", runs: map(.runs[])}' "$sarif" > "$merged_sarif"
+# SKIPPED paths) with the scan's SARIF, see the SARIF note in the header.
+dropped=0
+if [ "$readable" -eq 1 ] && [ -s "$sarif" ] && jq -e '.runs | type == "array"' "$sarif" >/dev/null 2>&1; then
+  uri_map="${out_abs}/uri-map.json"
+  {
+    jq -r '.runs[].results[]?.locations[0].physicalLocation.artifactLocation.uri // empty' "$sarif"
+    jq -r '(if type == "array" then .[] else . end) | .results.failed_checks[]?.file_path' "$ck_json"
+  } | sort -u | while IFS= read -r u; do
+    # Map to the longest trailing path that is a file in the repository: drops the scan
+    # root, a temporary prefix or a leading slash. No scheme, no `..` segment.
+    m=""
+    case "$u" in
+      *://*|../*|*/../*) ;;
+      *) c="${u#/}"
+         while [ -n "$c" ]; do
+           if [ -f "$ROOT/$c" ]; then m="$c"; break; fi
+           case "$c" in */*) c="${c#*/}" ;; *) break ;; esac
+         done ;;
+    esac
+    jq -nc --arg u "$u" --arg m "$m" '{($u): (if $m == "" then null else $m end)}'
+  done | jq -s 'add // {}' > "$uri_map"
+  total="$(jq '[.runs[].results[]?] | length' "$sarif")"
+  unmapped="$(jq --slurpfile m "$uri_map" '$m[0] as $m | [.runs[].results[]? | select($m[.locations[0].physicalLocation.artifactLocation.uri // ""] == null)] | length' "$sarif")"
+  jq --slurpfile m "$uri_map" --slurpfile j "$ck_json" --argjson cap 5000 '
+    $m[0] as $m
+    | ([$j[0] | (if type == "array" then .[] else . end) | .check_type as $t | .results.failed_checks[]?
+        | {key: "\(.check_id)|\($m[.file_path] // "")|\(.file_line_range[0])|\(.file_line_range[1])", value: {resource: .resource, t: $t}}] | from_entries) as $lk
+    | {version: "2.1.0", runs: [.runs[] | if .results then .results |= (map(
+        .locations[0].physicalLocation as $loc | ($m[$loc.artifactLocation.uri // ""]) as $mu
+        | if $mu == null then empty else
+            $lk["\(.ruleId)|\($mu)|\($loc.region.startLine)|\($loc.region.endLine)"] as $e
+            | .locations[0].physicalLocation.artifactLocation = {uri: $mu}
+            | .partialFingerprints = {"checkovResource/v1": "\(.ruleId)|\($mu)|\($e.resource // $loc.region.startLine)"}
+            | if $e.t == "helm" then .locations[0].physicalLocation.region = {startLine: 1} else . end
+          end) | .[:$cap]) else . end]}' "$sarif" > "$merged_sarif"
+  dropped="$unmapped"
+  kept="$(jq '[.runs[].results[]?] | length' "$merged_sarif")"
+  capped=$(( total - unmapped - kept ))
+  if [ "$dropped" -gt 0 ]; then
+    warn "checkov: dropped ${dropped} of ${total} SARIF result(s) whose file is not in the repository (kept in ${ck_json##*/})"
+  fi
+  if [ "$capped" -gt 0 ]; then
+    warn "checkov: kept the first 5000 SARIF results (code scanning's per-run display limit); ${capped} more are in ${ck_json##*/}"
+  fi
+  rm -f "$uri_map"
 fi
 
 # ---------- Verdict (advisory) -----------------------------------------------
-# Read the record defensively: a crashed/absent scan leaves no (valid) JSON, which
-# must read as "0 resources" so we report an honest SKIPPED, never a crash and
-# never a false GREEN.
-resource_count=0
-failed_count=0
-if [ -s "$ck_json" ] && jq -e . "$ck_json" >/dev/null 2>&1; then
-  resource_count="$(jq '.summary.resource_count // 0' "$ck_json")"
-  failed_count="$(jq '.summary.failed // 0' "$ck_json")"
-fi
-# Guard against a non-integer leaking out of the defensive read above.
-[[ "$resource_count" =~ ^[0-9]+$ ]] || resource_count=0
-[[ "$failed_count" =~ ^[0-9]+$ ]] || failed_count=0
-
-if [ "$resource_count" -eq 0 ]; then
-  # has_iac was true (a Chart.yaml / TF / raw-K8s marker exists) but Checkov
-  # extracted 0 scannable resources — the false-clean we are fixing. The common
-  # cause is a Helm-only repo: Checkov does not render the templates. Report it
-  # honestly (SKIPPED) and point at the tool that does cover the workload.
+# SKIPPED only for nothing to scan; RED for failed checks; GREEN for none with at least
+# one resource; ERROR (exit 1) when Checkov ran but left no readable result, or exited
+# with anything but 0 / 1 (1 = failed checks), or 1 with no failed check recorded.
+if [[ "$DRY_RUN" == "true" ]]; then
   status="SKIPPED"
-  warn "SKIPPED: Checkov found IaC/Helm manifests under ${ROOT} but extracted 0 scannable resources (it does not render Helm templates, and no raw Terraform/CloudFormation/K8s was present) — nothing to check here; the workload posture is scanned by Kubescape (devsec.sh k8s)"
-elif [ "$ck_rc" -ne 0 ] || [ "$failed_count" -gt 0 ]; then
+  warn "SKIPPED: dry-run, Checkov was not executed"
+elif [ "$readable" -eq 0 ] || [ "$ck_rc" -gt 1 ] || { [ "$ck_rc" -eq 1 ] && [ "$failed_count" -eq 0 ]; }; then
+  status="ERROR"
+  error "checkov tool error (exit ${ck_rc}, result $([ "$readable" -eq 1 ] && echo readable || echo "missing or unreadable"))"
+elif [ "$resource_count" -eq 0 ]; then
+  status="SKIPPED"
+  warn "SKIPPED: Checkov ran over the manifests under ${ROOT} but found 0 resources — nothing to scan here (a chart needs the helm binary on PATH to be rendered)"
+elif [ "$failed_count" -gt 0 ]; then
   status="RED"
-  warn "checkov reported ${failed_count} misconfiguration(s) (exit ${ck_rc}) — advisory, not blocking"
+  warn "checkov reported ${failed_count} misconfiguration(s) in ${resource_count} resource(s) (exit ${ck_rc}) — advisory, not blocking"
 else
   status="GREEN"
   success "iac-scan clean: ${resource_count} resource(s) scanned (exit 0)"
@@ -214,9 +275,13 @@ jq -n \
   --arg status "$status" \
   --argjson rc "$ck_rc" \
   --argjson resources "$resource_count" \
-  '{tool:$tool, framework:$frameworks, exit_code:$rc, resources_scanned:$resources, status:$status}' \
+  --argjson failed "$failed_count" \
+  --argjson parsing "$parse_count" \
+  --argjson dropped "$dropped" \
+  '{tool:$tool, framework:$frameworks, exit_code:$rc, resources_scanned:$resources, failed:$failed, parsing_errors:$parsing, dropped_results:$dropped, status:$status}' \
   > "$report"
 success "iac reports written: ${report}, ${merged_sarif}"
 
-# Advisory: a misconfiguration is a red, never a gate. Always exit 0.
+# Advisory: a misconfiguration is a red, never a gate (exit 0); only a tool error exits non-zero.
+[ "$status" != "ERROR" ] || exit 1
 exit 0
