@@ -390,7 +390,7 @@ property: {{ . | quote }}
    The app Secret (chart.secretName, whichever source holds it) as files: the backend and the
    migration read their settings from this folder (SECRETS_DIR), so no secret sits in the
    environment. The whole Secret is mounted, so a missing DB_PASSWORD (Cloud SQL IAM
-   authentication) is just no file. The wait-for-db step reads DB_USER from the same mount.
+   authentication) is just no file. Only migrate and the backend mount it whole; wait-for-db gets DB_USER alone.
 */}}
 {{- define "chart.appSecretsDir" -}}
 /run/secrets/app

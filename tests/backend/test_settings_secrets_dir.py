@@ -21,7 +21,9 @@ POSTGRES_URL = "postgresql+asyncpg://app:fake@db.example.test:5432/app"
 
 
 @pytest.fixture(autouse=True)
-def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
+def _clean_env(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
+    """No .env in the working directory (a copy of .env.example) and no field in the env."""
+    monkeypatch.chdir(tmp_path_factory.mktemp("cwd"))
     for name in (*Settings.model_fields, "SECRETS_DIR"):
         monkeypatch.delenv(name, raising=False)
 
@@ -59,6 +61,15 @@ class TestSecretsDir:
         monkeypatch.setenv("SECRETS_DIR", str(_mount(tmp_path, DB_USER="from-file")))
         monkeypatch.setenv("DB_USER", "from-env")
         assert Settings().DB_USER == "from-env"
+
+    def test_a_file_that_is_no_setting_is_ignored(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        mounted = _mount(tmp_path, STATS_PASS="unused", DB_USER="u")  # noqa: S106
+        monkeypatch.setenv("SECRETS_DIR", str(mounted))
+        s = Settings()
+        assert s.DB_USER == "u"
+        assert not hasattr(s, "STATS_PASS")
 
     def test_unset_changes_nothing(self, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
         _mount(tmp_path, DB_USER="ignored")
@@ -136,6 +147,16 @@ class TestDatabaseUrlFromParts:
         with pytest.raises(ValidationError, match="DB_PORT"):
             Settings()
 
+    @pytest.mark.parametrize("port", ["0", "65536", "-1"])
+    def test_a_port_outside_the_range_is_refused_without_echoing_secrets(
+        self, monkeypatch: pytest.MonkeyPatch, port: str
+    ) -> None:
+        self._parts(monkeypatch, DB_PORT=port)
+        with pytest.raises(ValidationError) as excinfo:
+            Settings()
+        assert "DB_PORT" in str(excinfo.value)
+        assert PASSWORD not in str(excinfo.value)
+
     def test_the_password_is_hidden(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self._parts(monkeypatch)
         s = Settings()
@@ -165,6 +186,30 @@ class TestProductionWithParts:
     def test_a_parts_built_url_satisfies_the_check(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self._production(monkeypatch, DB_HOST="db.example.test", DB_NAME="app", DB_USER="app")
         assert Settings().database_url is not None
+
+    def test_the_cloud_sql_proxy_path_from_parts_is_accepted(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Loopback host, no password (IAM), the proxy's plaintext hop: what the chart renders."""
+        self._production(
+            monkeypatch,
+            DB_HOST="127.0.0.1",
+            DB_PORT="5432",
+            DB_NAME="app",
+            DB_USER="sa@project.iam",
+            DB_SSLMODE="disable",
+        )
+        url = make_url(Settings().database_url or "")
+        assert (url.host, url.password, url.username) == ("127.0.0.1", None, "sa@project.iam")
+
+    def test_an_unverified_hop_to_a_remote_host_is_still_refused(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._production(
+            monkeypatch, DB_HOST="db.example.test", DB_NAME="app", DB_SSLMODE="require"
+        )
+        with pytest.raises(ValidationError, match="DB_SSLMODE"):
+            Settings()
 
     def test_no_url_and_no_host_is_still_refused(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self._production(monkeypatch)

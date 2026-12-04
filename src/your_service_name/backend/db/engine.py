@@ -62,8 +62,9 @@ def _resolve_database_url(settings: Settings) -> str:
 
     Notes
     -----
-    - `TEST_DATABASE_URL` wins (isolated test databases), then `DATABASE_URL`
-      (production/development) — see ``Settings.database_url``.
+    - `TEST_DATABASE_URL` wins (isolated test databases), then `DATABASE_URL`,
+      then the one built from `DB_HOST` and its parts (production/development); see
+      ``Settings.database_url``.
     - Falls back to an absolute SQLite path relative to the project root when unset.
     """
     url = settings.database_url
@@ -76,7 +77,9 @@ def _resolve_database_url(settings: Settings) -> str:
     root = project_root(Path(__file__))
     db_path = default_sqlite_path(root, settings.SQLITE_PATH)
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    logger.info("DATABASE_URL not set; using SQLite fallback at %s", db_path)
+    logger.info(
+        "No database URL (DATABASE_URL, or DB_HOST) set; using SQLite fallback at %s", db_path
+    )
     return f"sqlite+aiosqlite:///{db_path}"
 
 

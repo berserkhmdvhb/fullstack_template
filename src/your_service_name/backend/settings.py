@@ -653,7 +653,9 @@ class Settings(BaseSettings):
         "the URL is built as `postgresql+asyncpg` from DB_HOST, DB_PORT, DB_NAME, DB_USER and "
         "DB_PASSWORD (escaped, so any password works).",
     )
-    DB_PORT: int | None = Field(default=None, description="Database port, for DB_HOST.")
+    DB_PORT: int | None = Field(
+        default=None, ge=1, le=65535, description="Database port, for DB_HOST."
+    )
     DB_NAME: str | None = Field(default=None, description="Database name, for DB_HOST.")
     DB_USER: str | None = Field(default=None, description="Database user, for DB_HOST.")
     DB_PASSWORD: SecretStr | None = Field(
@@ -1058,14 +1060,14 @@ class Settings(BaseSettings):
         if not url.strip() or url.strip().lower().startswith("sqlite"):
             problems.append(
                 "DATABASE_URL: SQLite (or no database) is refused in production; set DATABASE_URL "
-                "to a PostgreSQL URL"
+                "to a PostgreSQL URL (or DB_HOST with DB_NAME, DB_USER and DB_PASSWORD)"
             )
         if self.DB_SSLMODE in ("disable", "require") and not _is_loopback_database(url):
             problems.append(
                 f"DB_SSLMODE={self.DB_SSLMODE} sends database traffic unverified; set "
                 "verify-full (or verify-ca) with DB_SSLROOTCERT, or name a loopback or unix-socket "
-                "host explicitly in DATABASE_URL (a Cloud SQL Auth Proxy sidecar); a URL with no "
-                "host is refused because PGHOST or a default would decide"
+                "host explicitly in DATABASE_URL or DB_HOST (a Cloud SQL Auth Proxy sidecar); a "
+                "URL with no host is refused because PGHOST or a default would decide"
             )
         if self.TEST_DATABASE_URL is not None:
             problems.append(

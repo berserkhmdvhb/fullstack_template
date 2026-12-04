@@ -200,13 +200,7 @@ believes when it resolves the client IP; the model is in [Client IP](security.md
 
 ## Database
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `DB_USER` | `app` | PostgreSQL username |
-| `DB_PASSWORD` | `changeme` | PostgreSQL password |
-| `DB_NAME` | `service_template` | PostgreSQL database name |
-
-`DATABASE_URL`, `TEST_DATABASE_URL`, `SQLITE_PATH` and the pool settings are in [Backend settings](#backend-settings). With `DATABASE_URL` unset the backend falls back to SQLite, which `ENV=production` refuses.
+`DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DATABASE_URL`, `TEST_DATABASE_URL`, `SQLITE_PATH` and the pool settings are in [Backend settings](#backend-settings). Compose also reads `DB_USER`, `DB_PASSWORD` and `DB_NAME` from `.env` to create the database and to build the backend's `DATABASE_URL`; with no URL and no `DB_HOST` the backend falls back to SQLite, which `ENV=production` refuses.
 
 ---
 

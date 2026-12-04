@@ -24,7 +24,7 @@ The backend uses **PostgreSQL** as the primary database with a **SQLite fallback
 
 ```mermaid
 flowchart TB
-    Env["DATABASE_URL env var"] --> Resolve{"Set?"}
+    Env["DATABASE_URL or DB_HOST"] --> Resolve{"Set?"}
     Resolve -->|"Yes"| PG["PostgreSQL<br/>via asyncpg"]
     Resolve -->|"No"| SQLite["SQLite<br/>via aiosqlite"]
     PG --> Engine["AsyncEngine"]
@@ -397,8 +397,8 @@ Client role through Workload Identity.
   `127.0.0.1`, and the default-deny policy keeps other Pods out, so only the kubelet probes it.
 - **IAM authentication.** Set `autoIamAuthn`, grant the Cloud SQL Instance User role, and use the database
   user `<service-account>@<project>.iam`. The proxy supplies the password, so `DB_PASSWORD` may be missing from
-  the app Secret (the Job reads it as an optional key; drop it from `secrets.externalSecret.keys`). An absent
-  key leaves the literal `$(DB_PASSWORD)` in the URL, which the proxy ignores.
+  the app Secret (drop it from `secrets.externalSecret.keys`). An absent key is just no `DB_PASSWORD`
+  file, and the settings build the URL without a password.
 - Your own sidecars still go in `backend.extraInitContainers`, ahead of the proxy. `guards.rejectPlaceholders`
   refuses the placeholder instance connection name.
 

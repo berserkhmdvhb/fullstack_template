@@ -298,9 +298,7 @@ tests:
     asserts:
       - notExists: {path: 'spec.template.spec.containers[0].env[?(@.valueFrom)]'}
       - notExists: {path: 'spec.template.spec.containers[0].env[?(@.name=="DATABASE_URL")]'}
-      - notContains:
-          path: spec.template.spec.containers[0].envFrom
-          content: {secretRef: {name: svc-your-service-name-secret}}
+      - notExists: {path: 'spec.template.spec.containers[0].envFrom[?(@.secretRef)]'}
       - contains:
           path: spec.template.spec.containers[0].volumeMounts
           content: {name: app-secret, mountPath: /run/secrets/app, readOnly: true}

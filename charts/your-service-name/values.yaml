@@ -332,7 +332,7 @@ cloudSqlProxy:
     digest: "sha256:e0cbea7b63455c1635d354ef456696d019dd02a5db47bf1994e849823e71ae89"
   privateIp: false               # --private-ip: connect to the instance's private address
   # --auto-iam-authn: IAM database authentication. The proxy supplies the token as the password, so
-  # DB_PASSWORD may be absent from the app Secret (the Job reads it as an optional key).
+  # DB_PASSWORD may be absent from the app Secret (no file, so a URL without a password).
   autoIamAuthn: false
   runAsUser: 65532               # the image's non-root user
   # Where the proxy may connect (NetworkPolicy is IP-based): required when enabled. The proxy

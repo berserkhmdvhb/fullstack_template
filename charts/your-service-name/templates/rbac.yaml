@@ -1,8 +1,8 @@
 {{/*
    Minimal RBAC: the service account may read ConfigMaps in its own namespace.
 
-   It is deliberately granted NO Secrets. Workloads consume Secrets via envFrom /
-   secretKeyRef, which the kubelet resolves at pod creation — no in-cluster secret
+   It is deliberately granted NO Secrets. Workloads consume Secrets as mounted
+   volumes (or secretKeyRef), which the kubelet resolves at pod creation — no in-cluster secret
    read permission is required. Granting get/list/watch on all Secrets in the
    namespace would let any compromised workload dump every Secret (incl. the DB
    password), so it is removed here. If you enable an in-namespace controller that
