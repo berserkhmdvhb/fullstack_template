@@ -9,6 +9,8 @@ All notable changes to this project, following [Keep a Changelog](https://keepac
 <!-- Future changes accumulate here. When cutting a release, rename this heading to the
      version + date and open a fresh [Unreleased] above it (see wiki/releasing.md). -->
 
+## [4.1.1] — 2026-12-04
+
 ### Upgrading
 
 - **Before taking this, give `CHANGELOG.md` a `## [<version>]` heading for your `.release-please-manifest.json` version.** A new test fails without it (`0.0.0`, an adopted copy's reset manifest, is exempt), and it needs the file to exist. Add the heading for the manifest's version by hand (in an adopted copy, remove the template's version sections first); later releases follow [Creating a Release](./wiki/releasing.md#2-cut-the-changelog), step 2.
