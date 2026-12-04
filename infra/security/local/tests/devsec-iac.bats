@@ -634,7 +634,7 @@ _results() { jq '[.runs[].results[]] | length' "$SEC_OUTPUT_DIR/iac/iac.sarif"; 
   # absent: no -f
   run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
   [ "$status" -eq 0 ]
-  ! grep -qF -- " -f " "$HELM_ARGV"
+  _nomatch ' -f ' < "$HELM_ARGV"
   # a regular file: -f with its absolute path
   : > "$HELM_ARGV"
   mkdir -p "$root/charts/my-app/ci"
@@ -657,7 +657,7 @@ _results() { jq '[.runs[].results[]] | length' "$SEC_OUTPUT_DIR/iac/iac.sarif"; 
   [ "$status" -eq 0 ]
   [ "$(_status)" = "GREEN" ]
   [[ "$output" == *"scan-iac.yaml is a symbolic link"* ]]
-  ! grep -qF -- " -f " "$HELM_ARGV"
+  _nomatch ' -f ' < "$HELM_ARGV"
   rm -rf "$root/charts/my-app/ci"
   mkdir -p "$BATS_TEST_TMPDIR/elsewhere-ci"
   cp "$BATS_TEST_TMPDIR/elsewhere.yaml" "$BATS_TEST_TMPDIR/elsewhere-ci/scan-iac.yaml"
@@ -666,7 +666,7 @@ _results() { jq '[.runs[].results[]] | length' "$SEC_OUTPUT_DIR/iac/iac.sarif"; 
   run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
   [ "$status" -eq 0 ]
   [[ "$output" == *"scan-iac.yaml is a symbolic link"* ]]
-  ! grep -qF -- " -f " "$HELM_ARGV"
+  _nomatch ' -f ' < "$HELM_ARGV"
 }
 
 @test "a .tools/bin/helm inside the scanned tree is never executed" {
