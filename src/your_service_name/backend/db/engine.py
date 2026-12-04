@@ -67,6 +67,9 @@ def _resolve_database_url(settings: Settings) -> str:
       ``Settings.database_url``.
     - Falls back to an absolute SQLite path relative to the project root when unset.
     """
+    # The source's name only, never the URL: which one won matters when a Secret key and the chart
+    # both could supply it.
+    logger.info("Database URL source: %s", settings.database_url_source)
     url = settings.database_url
     if url:
         return url

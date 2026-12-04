@@ -12,6 +12,7 @@ setup() {
   command -v helm >/dev/null || skip "helm is not installed"
   # shellcheck disable=SC1091
   source "$ROOT/scripts/ci/secrets-files-lib.sh"
+  export HELM_CONFIG_HOME="$BATS_TEST_TMPDIR/helm/config" HELM_CACHE_HOME="$BATS_TEST_TMPDIR/helm/cache" HELM_DATA_HOME="$BATS_TEST_TMPDIR/helm/data"
   helm template svc "$ROOT/charts/your-service-name" -n app > "$BATS_TEST_TMPDIR/render.yaml"
 }
 

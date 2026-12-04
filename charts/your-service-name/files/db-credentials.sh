@@ -32,3 +32,4 @@ PGPASSFILE="${PGPASSFILE:-/tmp/.pgpass}"
 (umask 077 && { printf '*:*:*:*:' && sed 's/[\\:]/\\&/g' "$DB_PASSWORD_FILE"; } > "$PGPASSFILE") ||
   { echo "db-credentials: cannot write the password file $PGPASSFILE" >&2; return 1; }
 export DB_USER DB_NAME PGPASSFILE
+unset _cred _v   # the password must not stay in a variable of the sourcing shell

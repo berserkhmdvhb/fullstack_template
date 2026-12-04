@@ -428,23 +428,26 @@ key: password
 {{- end -}}
 
 {{/*
-   The projected volume source of the database's credentials for the two backup CronJobs (`| nindent`): the
-   files username, database and password, read-only by the Pod's fsGroup. Same sources as the
-   StatefulSet's (db-credentials, and chart.pgPasswordRef for the password).
+   The projected volume source of the database's credentials (`| nindent`), read-only by the Pod's
+   fsGroup: the one definition of where the user, database and password come from (db-credentials,
+   and chart.pgPasswordRef for the password). Takes a dict: ctx (the root context) and the file
+   names user, database and password. The StatefulSet names them POSTGRES_USER, POSTGRES_DB and
+   POSTGRES_PASSWORD; the two backup CronJobs name them username, database and password.
 */}}
 {{- define "chart.pgClientSecretsVolume" -}}
+{{- $ref := include "chart.pgPasswordRef" .ctx | fromYaml -}}
 projected:
-  defaultMode: 0440
+  defaultMode: 0440   # read through the Pod's fsGroup
   sources:
     - secret:
-        name: {{ include "chart.fullname" . }}-db-credentials
+        name: {{ include "chart.fullname" .ctx }}-db-credentials
         items:
-          - {key: username, path: username}
-          - {key: database, path: database}
+          - {key: username, path: {{ .user }}}
+          - {key: database, path: {{ .database }}}
     - secret:
-        name: {{ (include "chart.pgPasswordRef" . | fromYaml).name }}
+        name: {{ $ref.name }}
         items:
-          - {key: {{ (include "chart.pgPasswordRef" . | fromYaml).key }}, path: password}
+          - {key: {{ $ref.key }}, path: {{ .password }}}
 {{- end -}}
 
 {{/*

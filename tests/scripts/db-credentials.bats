@@ -125,3 +125,9 @@ setup() {
   [ "$(stat -c %a "$PGPASSFILE")" = "600" ]
   [ "$(sed -n '/^read_cred/,$p' "$SNIPPET")" = "$(sed -n '/^read_cred/,$p' "$D/rendered.sh")" ]
 }
+
+@test "the sourcing shell keeps no helper variable, so the password is in no shell variable" {
+  run sh -c '. "$1" && printf "%s|%s" "${_cred-unset}" "${_v-unset}"' _ "$SNIPPET"
+  [ "$status" -eq 0 ]
+  [ "$output" = "unset|unset" ]
+}

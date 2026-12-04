@@ -102,7 +102,7 @@ spec:
                 medium: Memory
                 sizeLimit: 128Mi
             - name: db-credentials
-              {{- include "chart.pgClientSecretsVolume" . | nindent 14 }}
+              {{- include "chart.pgClientSecretsVolume" (dict "ctx" . "user" "username" "database" "database" "password" "password") | nindent 14 }}
             - name: pg-client-lib
               configMap:
                 name: {{ include "chart.fullname" . }}-pg-client-lib

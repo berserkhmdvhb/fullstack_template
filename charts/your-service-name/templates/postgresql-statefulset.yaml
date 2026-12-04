@@ -110,18 +110,7 @@ spec:
             failureThreshold: 6
       volumes:
         - name: db-credentials
-          projected:
-            defaultMode: 0440   # read through the Pod's fsGroup
-            sources:
-              - secret:
-                  name: {{ include "chart.fullname" . }}-db-credentials
-                  items:
-                    - {key: username, path: POSTGRES_USER}
-                    - {key: database, path: POSTGRES_DB}
-              - secret:
-                  name: {{ (include "chart.pgPasswordRef" . | fromYaml).name }}
-                  items:
-                    - {key: {{ (include "chart.pgPasswordRef" . | fromYaml).key }}, path: POSTGRES_PASSWORD}
+          {{- include "chart.pgClientSecretsVolume" (dict "ctx" . "user" "POSTGRES_USER" "database" "POSTGRES_DB" "password" "POSTGRES_PASSWORD") | nindent 10 }}
         - name: run
           emptyDir:
             medium: Memory

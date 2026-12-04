@@ -779,6 +779,17 @@ class Settings(BaseSettings):
         return self._configured_database_url
 
     @property
+    def database_url_source(self) -> str:
+        """The name (never the value) of what ``database_url`` comes from, for the startup log."""
+        if self.TEST_DATABASE_URL is not None and self.TEST_DATABASE_URL.get_secret_value():
+            return "TEST_DATABASE_URL"
+        if self.DATABASE_URL is not None and self.DATABASE_URL.get_secret_value():
+            return "DATABASE_URL"
+        if self.DB_HOST:
+            return "DB_HOST and the DB_* parts"
+        return "none (SQLite fallback)"
+
+    @property
     def _configured_database_url(self) -> str | None:
         """What production runs on: DATABASE_URL, else the parts (never TEST_DATABASE_URL)."""
         if self.DATABASE_URL is not None and self.DATABASE_URL.get_secret_value():
