@@ -150,6 +150,14 @@ def test_checkov_leg_installs_the_pinned_helm_3() -> None:
     case = re.search(r"checkov\)\s*([^;]*);;", install["run"])
     assert case, "the install step has no checkov case"
     assert "scripts/tools.sh install helm3" in case[1]
+    # that leg only: no other case, and no other job, installs it
+    assert install["run"].count("install helm3") == 1
+    assert all(
+        "install helm3" not in str(st.get("run", ""))
+        for name, j in _jobs().items()
+        for st in j.get("steps", [])
+        if name != "advisory"
+    )
 
 
 def _categories() -> list[str]:
