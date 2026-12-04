@@ -111,6 +111,14 @@ entry() { # check_type resources
   jq -nc --argjson f "$failed" --arg t "$1" --argjson r "$2" --argjson p "$parse" \
     '{check_type:$t,results:{passed_checks:[],failed_checks:$f},summary:{passed:4,failed:($f | length),skipped:0,parsing_errors:$p,resource_count:$r}}'
 }
+# Checkov writes a framework's report only when it has check records; no check reads a
+# ConfigMap or a custom resource here, so only a workload (or a failure) makes one.
+seen="$CHECKOV_SEEN"; [ "$chart" -eq 0 ] || seen="$CHART_SEEN"
+records=0; [ -z "$uris$supp" ] || records=1
+while IFS= read -r f; do
+  ! grep -qE '^kind:[[:space:]]*(Pod|Deployment|StatefulSet|Job|CronJob)[[:space:]]*$' "$f" || records=1
+done < "$seen"
+[ "$records" -eq 1 ] || [[ "$mode" != list && "$mode" != object ]] || mode=flat
 case "$mode" in
   list)    json="$( { entry kubernetes "$res"; failed='[]' entry terraform 1; } | jq -sc .)" ;;
   object)  json="$(entry kubernetes "$res")" ;;
@@ -553,6 +561,21 @@ _results() { jq '[.runs[].results[]] | length' "$SEC_OUTPUT_DIR/iac/iac.sarif"; 
   [ "$(_uris)" = "templates/b.yaml" ]
 }
 
+@test "an umbrella chart: a subchart committed under charts/ in a directory named like it is reported on its own files; an aliased one is a dependency" {
+  SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
+  _stub_checkov 0
+  root="$(_repo_raw)"
+  _chart "$root" deploy/app app
+  _chart "$root" deploy/app/charts/api api
+  export CHART_URIS="0/app/charts/api/templates/a.yaml|Pod.default.api 0/app/templates/b.yaml 0/app/charts/web/templates/a.yaml 0/app/charts/api/templates/gone.yaml"
+  run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
+  [ "$status" -eq 0 ]
+  [ "$(_status)" = "RED" ]
+  [ "$(_uris)" = "deploy/app/charts/api/templates/a.yaml deploy/app/templates/b.yaml" ]
+  jq -e '[.runs[].results[].message.text] | index("m Resources: Pod.default.api")' "$SEC_OUTPUT_DIR/iac/iac.sarif" >/dev/null
+  [ "$(yq -r '.dependency_results' "$SEC_OUTPUT_DIR/iac/report.json")" -eq 2 ]
+}
+
 @test "a chart result that maps to no tracked regular file is ERROR: an unknown number, another name, a missing template, a symlinked one" {
   SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
   root="$(_repo)"
@@ -848,7 +871,7 @@ _empty() { printf '/^CK_SKIP_%s=(/,/^)/{//!d}' "$1"; }
   [ "$(_runs)" -eq 1 ]
 }
 
-@test "rendered manifests from which Checkov reads 0 resources are ERROR (it drops YAML it cannot parse without a parsing error)" {
+@test "rendered workloads from which Checkov reads 0 resources are ERROR (it drops YAML it cannot parse without a parsing error)" {
   SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
   _stub_checkov 0
   export CHART_MODE=flat
@@ -860,7 +883,23 @@ _empty() { printf '/^CK_SKIP_%s=(/,/^)/{//!d}' "$1"; }
   [ "$(_runs)" -eq 0 ]
 }
 
-@test "a raw Kubernetes manifest and no kubernetes result in the repository scan is ERROR (a Checkov worker can vanish with exit 0)" {
+@test "a chart of only ConfigMaps and custom resources, and raw manifests without a workload, leave no Checkov entry: no error" {
+  SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
+  root="$(_repo_none)"
+  _chart "$root" charts/rules rules
+  printf '%s\n' "apiVersion: v1" "kind: ConfigMap" > "$root/charts/rules/templates/a.yaml"
+  printf '%s\n' "apiVersion: monitoring.coreos.com/v1" "kind: PrometheusRule" > "$root/charts/rules/templates/b.yaml"
+  mkdir -p "$root/deploy"
+  printf '%s\n' "apiVersion: v1" "kind: Namespace" > "$root/deploy/ns.yaml"
+  printf '%s\n' "apiVersion: external-secrets.io/v1" "kind: SecretStore" > "$root/deploy/store.yaml"
+  _stub_checkov 0
+  run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
+  [ "$status" -eq 0 ]
+  [ "$(_status)" = "SKIPPED" ]                              # 0 resources: nothing Checkov checks
+  [[ "$output" != *"tool error"* ]]
+}
+
+@test "a raw Kubernetes workload and no kubernetes result in the repository scan is ERROR (a Checkov worker can vanish with exit 0)" {
   SEC_OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
   root="$(_repo)"
   printf '%s\n' "apiVersion: v1" "kind: Pod" > "$root/deploy/real.yaml"
@@ -871,7 +910,7 @@ _empty() { printf '/^CK_SKIP_%s=(/,/^)/{//!d}' "$1"; }
     run bash "$SCRIPT" "$SEC_OUTPUT_DIR" "$root"
     if [ "$mode" = flat ]; then
       [ "$status" -eq 1 ]
-      [[ "$output" == *"no kubernetes result, although deploy/real.yaml is a Kubernetes manifest"* ]]
+      [[ "$output" == *"no kubernetes result, although deploy/real.yaml is a Kubernetes workload"* ]]
     else
       [ "$status" -eq 0 ]
     fi

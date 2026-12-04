@@ -112,19 +112,10 @@ ck_version="$(cfg '.tools_pip.checkov')"
 
 if ! command -v "$CHECKOV_BIN" >/dev/null 2>&1; then
   warn "checkov missing — installing ${ck_version} via pip"
-  # Install is best-effort, never a gate: a laptop with no pip / no network, or a CI
-  # image that did not pre-seed the tool, must not hard-die an advisory scan. Catch the
-  # failure so it cannot trip the ERR trap; the presence check below then degrades to an
-  # honest SKIPPED verdict instead of a false clean or a crash.
-  #
-  # Checkov pulls in `rustworkx`, which has no source-free install: when no wheel matches
-  # this Python it builds from source, which needs a Rust toolchain — the slow, doomed
-  # compile seen on very new CPython (e.g. 3.14). Without a toolchain present, take only
-  # prebuilt wheels (--only-binary=:all:): on a no-Rust host that is the SAME verdict as a
-  # plain install (both succeed iff every dependency has a wheel), just fast instead of
-  # sitting through a build that cannot succeed. With a toolchain present, allow the source
-  # build: the CI leg's Python 3.13 has no wheel of the rustworkx 0.13 that Checkov 3.2.341
-  # pins (3.12 has one), so the runner builds it with its Rust toolchain.
+  # Best-effort, never a gate: a failed install degrades to SKIPPED below. Without a Rust
+  # toolchain take wheels only (rustworkx would otherwise start a source build that cannot
+  # succeed); with one allow the build: the CI leg's Python 3.13 has no wheel of the
+  # rustworkx 0.13 that Checkov 3.2.341 pins, so the runner builds it.
   if command -v "$CARGO_BIN" >/dev/null 2>&1 || command -v "$RUSTC_BIN" >/dev/null 2>&1; then
     run pip install --no-cache-dir --disable-pip-version-check "checkov==${ck_version}" \
       || warn "checkov install failed — the scan degrades to SKIPPED if the tool is still absent"
@@ -141,20 +132,9 @@ if [[ "$DRY_RUN" != "true" ]] && ! command -v "$CHECKOV_BIN" >/dev/null 2>&1; th
 fi
 
 # ---------- The repository's files and charts --------------------------------
-# One Python helper for the path work (Checkov's own matching rules, one start per step):
-#   prep      stdin: the repository's files (NUL). Writes known (the regular files: no
-#             symlink), chartlist (NUL "<dir>/" or "", and the skip regex of its and its
-#             subcharts' templates/ folders) and
-#             prints NUL "iac=0|1" and "k8s=<a raw Kubernetes manifest Checkov must read, or
-#             empty>". A chart is a Chart.yaml not below a hidden directory, not skipped,
-#             not in another chart's charts/ folder (its parent renders it).
-#   rendered  removes the rendered files whose template is skipped; prints NUL "kind=0|1"
-#             (a manifest with a `kind:` line is left) and the files Checkov will not read
-#             (not .yaml/.yml/.json, or in a hidden folder).
-#   exists    stdin: SARIF uris (NUL) that are not known; prints those that are no
-#             existing repository file (a scheme, an absolute path, `..`, missing).
-# Skipped: a path or a directory above it matches a pattern as Checkov matches --skip-path
-# (Python re.search, or a plain substring).
+# _py prep|rendered|exists ROOT TMP — the path work in Python, one start per step, skip paths
+# matched as Checkov matches --skip-path (re.search, else a substring, on every ./ ancestor).
+# A workload is what Checkov checks: without one it writes no Kubernetes report, not an error.
 # shellcheck disable=SC2016
 _py() {
   python3 -I -c '
@@ -178,6 +158,7 @@ def read(path):
             return f.read()
     except OSError:
         return b""
+WORKLOAD = rb"(?m)^kind:\s*(Pod|Deployment|StatefulSet|DaemonSet|ReplicaSet|ReplicationController|Job|CronJob)\s*$"
 def out(*items):
     sys.stdout.write("".join(i + "\0" for i in items))
 if mode == "prep":
@@ -203,7 +184,7 @@ if mode == "prep":
                 iac = "1"
         if not k8s and f.endswith((".yaml", ".yml")) and not hidden(f) and not any(f.startswith(d) for d in dirs):
             body = read(f) if body is None else body
-            if re.search(rb"(?m)^kind:", body) and re.search(rb"(?m)^apiVersion:", body):
+            if re.search(WORKLOAD, body) and re.search(rb"(?m)^apiVersion:", body):
                 k8s = f
         if iac == "1" and k8s:
             break
@@ -220,7 +201,7 @@ elif mode == "rendered":
                     os.remove(os.path.join(d, name))
                 elif not rel.endswith((".yaml", ".yml", ".json")) or hidden(rel):
                     unread.append(n + "/" + rel)
-                elif re.search(rb"(?m)^kind:", open(os.path.join(d, name), "rb").read()):
+                elif re.search(WORKLOAD, open(os.path.join(d, name), "rb").read()):
                     kind = "1"
     out("kind=" + kind, *unread)
 elif mode == "exists":
@@ -300,7 +281,7 @@ for _f in .checkov.yaml .checkov.yml; do [ ! -e "$ROOT/$_f" ] || ck_config="$_f"
 # the one on PATH; default values, no download. Helm's exit code decides, not what it
 # prints. One numbered directory per chart. The repository scan then leaves out the
 # templates/ folder of every chart that rendered and of its subcharts (raw templates are no
-# manifests; a subchart's findings are not reported).
+# manifests; a committed subchart is reported through its rendered files, see the merge).
 helm_state="none"; not_rendered=""; helm_bin=""; tpl_skips=(); unread=()
 if [ "${#charts[@]}" -gt 0 ]; then
   for _c in "${TOOLS_DIR:-$SEC_DIR/../../.tools}/bin/helm" "$(command -v helm || true)"; do
@@ -360,7 +341,7 @@ _ck_args "" "${CK_FRAMEWORKS[@]}" "${ck_skip_paths[@]}" ${tpl_skips[@]+"${tpl_sk
 _scan "" "$ROOT"
 # Checkov runs each framework in a worker and leaves out, with exit 0, one that died.
 if [ -n "$raw_k8s" ] && ! jq -e '[if type == "array" then .[] else . end | select(.check_type? == "kubernetes")] | length > 0' "$out_abs/checkov.json" >/dev/null 2>&1; then
-  tool_error=1; error "checkov tool error: no kubernetes result, although ${raw_k8s} is a Kubernetes manifest"
+  tool_error=1; error "checkov tool error: no kubernetes result, although ${raw_k8s} is a Kubernetes workload"
 fi
 if [ "$helm_state" = "scanned" ]; then
   # No --skip-path here: the skipped files are already gone, and the patterns are about
@@ -369,7 +350,7 @@ if [ "$helm_state" = "scanned" ]; then
   _scan -charts "$tmp/render"
   # Checkov drops a manifest it cannot parse without a parsing error.
   if [ "$rendered_kind" = kind=1 ] && [ "$scan_r" -eq 0 ]; then
-    tool_error=1; error "checkov tool error: the rendered charts hold manifests, but Checkov read 0 resources from them"
+    tool_error=1; error "checkov tool error: the rendered charts hold workloads, but Checkov read 0 resources from them"
   fi
 else
   printf '%s\n' '{"runs":[]}' > "$tmp/iac-charts.sarif.json"
@@ -405,7 +386,8 @@ fi
 # are encoded the same way and looked up. A repository result names a known file, or an
 # existing untracked one (dropped and counted); anything else is ERROR. A rendered file
 # <n>/<chart name>/<path> is <directory of chart n>/<path>, which must be a known file
-# (else ERROR), except <n>/<chart name>/charts/...: a dependency chart, dropped and counted.
+# (else ERROR); under <n>/<chart name>/charts/ it is that file when known (a committed
+# subchart in a directory named like it), else a dependency chart, dropped and counted.
 # Suppressed results are left out. Chart results: one per rule and template, line 1, the
 # resources in the message. One run (code scanning takes one per category): the rules are
 # merged and the rule indexes dropped. No fingerprint: the upload action adds the line hash.
@@ -429,7 +411,8 @@ if [ "$status" = "RED" ] || [ "$status" = "GREEN" ]; then
       | def chart_loc: split("/") as $s
           | if ($s | length) < 3 or ($s[0] | test("^(0|[1-9][0-9]*)$") | not) then {bad: .}
             elif ($s[0] | tonumber) >= ($d | length) or $s[1] != $n[$s[0] | tonumber] then {bad: .}
-            elif $s[2] == "charts" then {dep: .}
+            elif $s[2] == "charts" then ($d[$s[0] | tonumber] + ($s[2:] | join("/"))) as $sub
+              | if ($s | length) > 4 and $known[$sub] then {repo: $sub} else {dep: .} end
             elif $known[$d[$s[0] | tonumber] + ($s[2:] | join("/"))] then {repo: ($d[$s[0] | tonumber] + ($s[2:] | join("/")))}
             else {bad: .} end;
       def repo_loc: if $known[.] then {repo: .} else {untracked: .} end;
