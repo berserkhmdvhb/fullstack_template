@@ -5,6 +5,7 @@ from __future__ import annotations
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -12,7 +13,12 @@ from scripts.release.release_notes import EXIT_REFUSED, NotesError, notes
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "release" / "release_notes.py"
-KW = {"repo": "o/r", "tag": "v1.2.3", "image_tag": "1.2.3-prod-abc", "prerelease": False}
+KW: dict[str, Any] = {
+    "repo": "o/r",
+    "tag": "v1.2.3",
+    "image_tag": "1.2.3-prod-abc",
+    "prerelease": False,
+}
 
 
 def _one(body: str, version: str = "1.2.3") -> str:
