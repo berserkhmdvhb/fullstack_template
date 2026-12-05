@@ -124,7 +124,7 @@ Before merging the release pull request, cut [`CHANGELOG.md`](../CHANGELOG.md) i
 
 1. rename `## [Unreleased]` to `## [<version>] — <date>`, the version the release pull request proposes (a pre-release, `1.2.3-rc.1`, needs its own heading) and the day you expect to merge it. In an adopted copy, remove the template's version sections (heading and entries) first: its headings would let an uncut version pass;
 2. open a fresh `## [Unreleased]` above it (keep its comment);
-3. refresh [`release-notes-template.md`](./release-notes-template.md) from the new block.
+3. nothing else to write: the release workflow's "Write the release notes from the changelog" step fills the draft's notes from the new block.
 
 Do it first: the release pull request's CI fails until the heading is on `main` (`test_release_versions.py` checks the manifest's version against the changelog's headings), and release-please then refreshes the release pull request. If it is not refreshed (a merge whose commit type the changelog hides, such as `docs`, does not refresh it), add and remove a label on the release pull request (a new event; a re-run replays the old merge commit), or use **Update branch**, where the repository shows it.
 
@@ -180,10 +180,8 @@ release-please writes the draft's notes from the commit titles, and `release-ass
 4. Publish it. What an immutable release freezes: the **files** attached to the release and the **tag**. What stays editable: the **title**, the **notes**, and the label **Latest** or **Pre-release**. On the release's edit page, the **Release label** choice offers **None**, **Pre-release** and **Latest** (the wording may differ).
 5. Check it: `gh release verify vX.Y.Z` (with your tag) checks the release's attestation.
 
-> A pre-filled template for the next release lives at
-> [`release-notes-template.md`](./release-notes-template.md). Copy its category bodies from the
-> matching `[<version>]` block of [`CHANGELOG.md`](../CHANGELOG.md), then set the tag, date, and image
-> tag when you cut the release.
+> The draft's notes are written by the release workflow's "Write the release notes from the changelog"
+> step, from the matching `[<version>]` block of [`CHANGELOG.md`](../CHANGELOG.md).
 
 ---
 
