@@ -9,6 +9,10 @@ All notable changes to this project, following [Keep a Changelog](https://keepac
 <!-- Future changes accumulate here. When cutting a release, rename this heading to the
      version + date and open a fresh [Unreleased] above it (see wiki/releasing.md). -->
 
+### Security
+
+- **dompurify 3.5.0 in the docs site's lockfile clears a transitive Dependabot alert (GHSA-hrxw-jjj6-2g2j, High).** dompurify reaches the published docs site through mermaid, and no container image. The 7-day release-age policy is unchanged. **Nothing to do when adopting:** the lockfile carries it.
+
 ## [4.3.0] — 2026-12-05
 
 ### Changed
