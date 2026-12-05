@@ -78,7 +78,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("file", type=Path)
     args = ap.parse_args(argv)
     try:
-        out = cut(args.file.read_text(encoding="utf-8", newline=""), args.version, args.date)
+        # Bytes, decoded: keeps a "\r" for the CRLF check (read_text(newline=) needs Python 3.13).
+        out = cut(args.file.read_bytes().decode("utf-8"), args.version, args.date)
     except AlreadyCut:
         sys.stdout.write(f"already cut: [{args.version}]\n")
         return EXIT_CUT_ALREADY
