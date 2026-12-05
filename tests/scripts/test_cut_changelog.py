@@ -90,8 +90,16 @@ def test_reproduces_the_hand_cut_of_4_2_0() -> None:
     assert stray == cutc.split("\n")
 
 
+def _with_an_entry(text: str) -> str:
+    """The changelog plus one entry under [Unreleased], which is empty right after every cut."""
+    lines = text.split("\n")
+    start = lines.index("## [Unreleased]")
+    end = next(j for j in range(start, len(lines)) if "-->" in lines[j]) + 1
+    return "\n".join([*lines[:end], "", "### Changed", "", "- An entry.", *lines[end:]])
+
+
 def test_cutting_the_real_changelog_only_adds_the_heading() -> None:
-    text = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
+    text = _with_an_entry((REPO / "CHANGELOG.md").read_text(encoding="utf-8"))
     out = cut(text, "99.0.0", "2099-01-01")
     lines = out.split("\n")
     i = lines.index("## [99.0.0] — 2099-01-01")
@@ -103,6 +111,8 @@ def test_cutting_the_real_changelog_only_adds_the_heading() -> None:
     assert "\n".join(lines) == text
     with pytest.raises(AlreadyCut):
         cut(out, "99.0.0", "2099-01-02")
+    with pytest.raises(CutError, match="nothing under"):
+        cut(out, "99.0.1", "2099-01-02")
 
 
 def test_cli(tmp_path: Path) -> None:
