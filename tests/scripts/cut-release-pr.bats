@@ -14,7 +14,16 @@ setup() {
 #!/usr/bin/env bash
 echo "gh $*" >> "$LOG"
 case "$*" in
-  *"-X PUT"*) in="$*"; cp "${in##*--input }" "$BODY"; exit 0 ;;
+  *"-X PUT"*)
+    [[ -z "${STUB_PUT_ERR-}" ]] || { echo "gh: Server Error (HTTP 500)" >&2; exit 1; }
+    in="$*"; cp "${in##*--input }" "$BODY"; exit 0 ;;
+esac
+# A GET is served only for the release branch's ref, as the real API would not serve main's file.
+case "$*" in
+  *"?ref=release-please--branches--main"*) ;;
+  *) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
+esac
+case "$*" in
   *manifest*)
     [[ -z "${STUB_MANIFEST_ERR-}" ]] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
     printf '%s' '{".":"4.3.0"}' | base64 -w0 ;;
@@ -27,7 +36,7 @@ STUB
   export GH_TOKEN=t GH_REPO=o/r CUT_DATE=2026-12-05
   export RELEASE_PR='{"number":7,"headBranchName":"release-please--branches--main"}'
   export STUB_CHANGELOG="$BATS_TEST_TMPDIR/CHANGELOG.md"
-  unset STUB_MANIFEST_ERR
+  unset STUB_MANIFEST_ERR STUB_PUT_ERR
   export GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR/summary"
   printf '%s\n' '## [Unreleased]' '' '<!-- notes -->' '' '### Added' '' '- thing' '' '## [4.2.0] — 2026-12-04' '' '- old' \
     > "$STUB_CHANGELOG"
@@ -95,4 +104,18 @@ puts() { grep -c -e "-X PUT" "$LOG" || true; }
   STUB_MANIFEST_ERR=1 run bash "$SCRIPT"
   [ "$status" -ne 0 ]
   [ "$(puts)" -eq 0 ]
+}
+
+@test "every GET carries the release branch's ref" {
+  run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [ "$(grep -c -v -e "-X PUT" "$LOG")" -ge 2 ]
+  ! grep -v -e "-X PUT" "$LOG" | grep -v -e "?ref=release-please--branches--main"
+}
+
+@test "a failing PUT exits non-zero and reports no cut" {
+  STUB_PUT_ERR=1 run bash "$SCRIPT"
+  [ "$status" -ne 0 ]
+  [ "$(puts)" -eq 1 ]
+  ! grep -q "Cut the changelog for" "$GITHUB_STEP_SUMMARY"
 }
