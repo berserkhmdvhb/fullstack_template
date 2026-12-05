@@ -56,10 +56,26 @@ def test_the_version_heading_must_match_exactly() -> None:
         ("[a](https://e.com/p)", "[a](https://e.com/p)"),
         ("[a](mailto:b@c.d)", "[a](mailto:b@c.d)"),
         ("`[a](#x)`", "`[a](#x)`"),
+        ("[a](http-api.md)", "[a](https://github.com/o/r/blob/v1.2.3/http-api.md)"),
+        ("[a](ftp://e.com/p)", "[a](ftp://e.com/p)"),
+        ("![i](docs/a.png)", "![i](https://github.com/o/r/raw/v1.2.3/docs/a.png)"),
+        ("![i](https://e.com/a.png)", "![i](https://e.com/a.png)"),
     ],
 )
 def test_link_rewrites(src: str, want: str) -> None:
     assert want in _one(f"- {src}")
+
+
+def test_reference_definitions_are_rewritten() -> None:
+    out = _one("- [a][x]\n\n[x]: wiki/x.md#y\n[z]: https://e.com/p\n[h]: #top")
+    assert "[x]: https://github.com/o/r/blob/v1.2.3/wiki/x.md#y\n" in out
+    assert "[z]: https://e.com/p\n" in out
+    assert "[h]: https://github.com/o/r/blob/v1.2.3/CHANGELOG.md#top\n" in out
+    assert "```\n[x]: wiki/x.md\n```" in _one("```\n[x]: wiki/x.md\n```")
+
+
+def test_a_blank_line_separates_the_tag_and_image_tag_lines() -> None:
+    assert _one("- x").startswith("**Tag:** `v1.2.3` · **Channel:** final release\n\n**Image tag:**")
 
 
 def test_fenced_code_is_untouched() -> None:

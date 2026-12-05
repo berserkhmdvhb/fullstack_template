@@ -13,7 +13,8 @@ import re
 import sys
 from pathlib import Path
 
-VERSION = re.compile(r"\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?")
+_IDS = r"[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*"
+VERSION = re.compile(rf"\d+\.\d+\.\d+(-{_IDS})?(\+{_IDS})?")  # SemVer 2.0
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 EXIT_REFUSED = 2
 EXIT_CUT_ALREADY = 3
@@ -31,7 +32,7 @@ def _check_args(text: str, version: str, date: str) -> None:
     if "\r" in text:
         raise CutError("CHANGELOG.md has carriage returns (CRLF line endings)")
     if not VERSION.fullmatch(version):
-        raise CutError(f"version {version!r} is not X.Y.Z or X.Y.Z-prerelease")
+        raise CutError(f"version {version!r} is not a SemVer 2.0 version")
     if not DATE.fullmatch(date):
         raise CutError(f"date {date!r} is not YYYY-MM-DD")
 
@@ -62,7 +63,7 @@ def cut(text: str, version: str, date: str) -> str:
     nxt = end
     while nxt < len(lines) and not lines[nxt].startswith("## ["):
         nxt += 1
-    if all(not ln.strip() for ln in lines[end:nxt]):
+    if not any(ln.startswith(("- ", "* ")) for ln in lines[end:nxt]):
         raise CutError("nothing under [Unreleased]")
     body = end
     while not lines[body].strip():

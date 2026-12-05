@@ -14,7 +14,9 @@ import sys
 from pathlib import Path
 
 EXIT_REFUSED = 2
-LINK = re.compile(r"\]\(([^)\s]*)")
+LINK = re.compile(r"(!?)(\[[^\]]*)\]\(([^)\s]*)")
+REF_DEF = re.compile(r"^(\s{0,3}\[[^\]]+\]:\s*<?)([^\s>]*)")
+SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
 CODE_SPAN = re.compile(r"(`+)(?:(?!\1).)+?\1")
 FENCE = re.compile(r"\s{0,3}(`{3,}|~{3,})")
 
@@ -36,20 +38,25 @@ def _block(changelog: str, version: str) -> list[str]:
     return body
 
 
-def _rewrite(text: str, base: str, tag: str) -> str:
-    def target(m: re.Match[str]) -> str:
-        t = m.group(1)
-        if t.startswith("#"):
-            return f"]({base}/{tag}/CHANGELOG.md{t}"
-        if not t or t.startswith(("http", "mailto:")):
-            return m.group(0)
-        return f"]({base}/{tag}/{t.removeprefix('./')}"
+def _target(t: str, base: str, tag: str, *, image: bool = False) -> str:
+    if t.startswith("#"):
+        return f"{base}/blob/{tag}/CHANGELOG.md{t}"
+    if not t or SCHEME.match(t) or t.startswith("//"):
+        return t
+    kind = "raw" if image else "blob"
+    return f"{base}/{kind}/{tag}/{t.removeprefix('./')}"
 
-    return LINK.sub(target, text)
+
+def _rewrite(text: str, base: str, tag: str) -> str:
+    def link(m: re.Match[str]) -> str:
+        image = bool(m.group(1)) and not m.group(3).startswith("#")
+        return f"{m.group(1)}{m.group(2)}]({_target(m.group(3), base, tag, image=image)}"
+
+    return LINK.sub(link, text)
 
 
 def _links(lines: list[str], repo: str, tag: str) -> list[str]:
-    base = f"https://github.com/{repo}/blob"
+    base = f"https://github.com/{repo}"
     out: list[str] = []
     fence = ""
     for ln in lines:
@@ -61,6 +68,8 @@ def _links(lines: list[str], repo: str, tag: str) -> list[str]:
         elif m:
             fence = m.group(1)
             out.append(ln)
+        elif ref := REF_DEF.match(ln):
+            out.append(f"{ref.group(1)}{_target(ref.group(2), base, tag)}{ln[ref.end() :]}")
         else:
             parts: list[str] = []
             pos = 0
@@ -79,7 +88,7 @@ def notes(
     body = "\n".join(_links(_block(changelog, version), repo, tag)).strip("\n")
     channel = "pre-release" if prerelease else "final release"
     text = (
-        f"**Tag:** `{tag}` · **Channel:** {channel}\n"
+        f"**Tag:** `{tag}` · **Channel:** {channel}\n\n"
         f"**Image tag:** `{image_tag}` — the same tag for every image of the release; "
         "`provenance.md`, attached below, lists each image's signed digest.\n\n"
         f"{body}\n\n## Verify\n\n"

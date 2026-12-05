@@ -34,6 +34,16 @@ def test_cutting_twice_is_already_cut() -> None:
         cut(DOC, "1.0.0", "2026-02-04")
 
 
+@pytest.mark.parametrize("version", ["1.2.3-rc-1", "1.2.3+build.5", "1.2.3-rc.1+b-2"])
+def test_semver_prerelease_and_build_versions(version: str) -> None:
+    assert f"## [{version}] — 2026-02-03\n" in cut(DOC, version, "2026-02-03")
+
+
+def test_a_bare_subheading_is_nothing_under_unreleased() -> None:
+    with pytest.raises(CutError, match=r"nothing under .Unreleased."):
+        cut(HEAD + "### Changed\n\n" + OLD, "1.1.0", "2026-02-03")
+
+
 def test_a_longer_version_is_not_already_cut() -> None:
     assert cut(DOC.replace("1.0.0", "1.1.0-rc.1"), "1.1.0", "2026-02-03")
 

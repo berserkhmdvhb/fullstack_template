@@ -26,9 +26,12 @@ esac
 case "$*" in
   *manifest*)
     [[ -z "${STUB_MANIFEST_ERR-}" ]] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
-    printf '%s' '{".":"4.3.0"}' | base64 -w0 ;;
+    printf '%s' "${STUB_MANIFEST:-{\".\":\"4.3.0\"\}}" ;;
   *CHANGELOG.md*)
-    printf '{"sha":"blob123","content":"%s"}' "$(base64 -w0 < "$STUB_CHANGELOG")" ;;
+    case "$*" in
+      *"Accept: application/vnd.github.raw+json"*) cat "$STUB_CHANGELOG" ;;
+      *) [[ "$*" == *"--jq .sha"* ]] && echo blob123 || echo '{"sha":"blob123","content":""}' ;;
+    esac ;;
 esac
 STUB
   chmod +x "$B/gh"
@@ -36,7 +39,7 @@ STUB
   export GH_TOKEN=t GH_REPO=o/r CUT_DATE=2026-12-05
   export RELEASE_PR='{"number":7,"headBranchName":"release-please--branches--main"}'
   export STUB_CHANGELOG="$BATS_TEST_TMPDIR/CHANGELOG.md"
-  unset STUB_MANIFEST_ERR STUB_PUT_ERR
+  unset STUB_MANIFEST_ERR STUB_PUT_ERR STUB_MANIFEST
   export GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR/summary"
   printf '%s\n' '## [Unreleased]' '' '<!-- notes -->' '' '### Added' '' '- thing' '' '## [4.2.0] — 2026-12-04' '' '- old' \
     > "$STUB_CHANGELOG"
@@ -93,6 +96,22 @@ puts() { grep -c -e "-X PUT" "$LOG" || true; }
   grep -q "Add entries under" "$GITHUB_STEP_SUMMARY"
 }
 
+@test "another refusal is reported without the add-entries hint" {
+  printf '%s\n' '## [Unreleased]' '' '- x' > "$STUB_CHANGELOG"
+  run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [ "$(puts)" -eq 0 ]
+  grep -q "not cut for 4.3.0: cut_changelog: " "$GITHUB_STEP_SUMMARY"
+  [ "$(grep -c "Add entries under" "$GITHUB_STEP_SUMMARY" || true)" -eq 0 ]
+}
+
+@test "contents are fetched raw and the blob sha from the JSON form" {
+  run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  grep -q "Accept: application/vnd.github.raw+json" "$LOG"
+  grep -q -e "--jq .sha" "$LOG"
+}
+
 @test "a release PR without headBranchName exits 2" {
   RELEASE_PR='{"number":7}' run bash "$SCRIPT"
   [ "$status" -eq 2 ]
@@ -102,20 +121,30 @@ puts() { grep -c -e "-X PUT" "$LOG" || true; }
 
 @test "an unreadable manifest fails with no PUT" {
   STUB_MANIFEST_ERR=1 run bash "$SCRIPT"
-  [ "$status" -ne 0 ]
+  [ "$status" -eq 1 ]
   [ "$(puts)" -eq 0 ]
+  [[ "$output" == *"::error::"* ]]
+  grep -q "manifest" "$GITHUB_STEP_SUMMARY"
+}
+
+@test "a manifest without a . version fails with an error and no PUT" {
+  STUB_MANIFEST='{"x":"1"}' run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [ "$(puts)" -eq 0 ]
+  [[ "$output" == *"::error::"* ]]
+  grep -q "manifest" "$GITHUB_STEP_SUMMARY"
 }
 
 @test "every GET carries the release branch's ref" {
   run bash "$SCRIPT"
   [ "$status" -eq 0 ]
   [ "$(grep -c -v -e "-X PUT" "$LOG")" -ge 2 ]
-  ! grep -v -e "-X PUT" "$LOG" | grep -v -e "?ref=release-please--branches--main"
+  [ "$(grep -v -e "-X PUT" "$LOG" | grep -c -v -e "?ref=release-please--branches--main" || true)" -eq 0 ]
 }
 
 @test "a failing PUT exits non-zero and reports no cut" {
   STUB_PUT_ERR=1 run bash "$SCRIPT"
   [ "$status" -ne 0 ]
   [ "$(puts)" -eq 1 ]
-  ! grep -q "Cut the changelog for" "$GITHUB_STEP_SUMMARY"
+  if grep -qs "Cut the changelog for" "$GITHUB_STEP_SUMMARY"; then false; fi
 }
