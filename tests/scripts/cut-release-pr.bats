@@ -7,13 +7,14 @@ setup() {
   SCRIPT="$(dirname "$BATS_TEST_DIRNAME")/../scripts/release/cut-release-pr.sh"
   B="$BATS_TEST_TMPDIR/bin"
   mkdir -p "$B"
+  export BODY="$BATS_TEST_TMPDIR/body.json"
   export LOG="$BATS_TEST_TMPDIR/calls.log"
   : > "$LOG"
   cat > "$B/gh" <<'STUB'
 #!/usr/bin/env bash
 echo "gh $*" >> "$LOG"
 case "$*" in
-  *"-X PUT"*) exit 0 ;;
+  *"-X PUT"*) in="$*"; cp "${in##*--input }" "$BODY"; exit 0 ;;
   *manifest*)
     [[ -z "${STUB_MANIFEST_ERR-}" ]] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
     printf '%s' '{".":"4.3.0"}' | base64 -w0 ;;
@@ -38,12 +39,10 @@ puts() { grep -c -e "-X PUT" "$LOG" || true; }
   run bash "$SCRIPT"
   [ "$status" -eq 0 ]
   [ "$(puts)" -eq 1 ]
-  put="$(grep -e "-X PUT" "$LOG")"
-  [[ "$put" == *"repos/o/r/contents/CHANGELOG.md"* ]]
-  [[ "$put" == *"message=docs: cut the changelog for 4.3.0"* ]]
-  [[ "$put" == *"sha=blob123"* ]]
-  [[ "$put" == *"branch=release-please--branches--main"* ]]
-  [[ "$put" == *"content="* ]]
+  grep -q -e "-X PUT repos/o/r/contents/CHANGELOG.md --input " "$LOG"
+  [ "$(jq -r .message "$BODY")" = "docs: cut the changelog for 4.3.0" ]
+  [ "$(jq -r .sha "$BODY")" = "blob123" ]
+  [ "$(jq -r .branch "$BODY")" = "release-please--branches--main" ]
   [[ "$output" == *"::notice::"* ]]
   grep -q "Cut the changelog for 4.3.0" "$GITHUB_STEP_SUMMARY"
 }
@@ -51,8 +50,21 @@ puts() { grep -c -e "-X PUT" "$LOG" || true; }
 @test "the PUT content is the cut changelog" {
   run bash "$SCRIPT"
   [ "$status" -eq 0 ]
-  content="$(grep -e "-X PUT" "$LOG" | sed -E 's/.* content=([^ ]*) .*/\1/')"
-  base64 -d <<<"$content" | grep -qx "## \[4.3.0\] — 2026-12-05"
+  jq -r .content "$BODY" | base64 -d | grep -qx "## \[4.3.0\] — 2026-12-05"
+}
+
+@test "a changelog over 200 KB is sent through --input, whole, with no big argument" {
+  { cat "$STUB_CHANGELOG"; for _ in $(seq 1 3000); do printf -- '- %070d\n' 0; done; } > "$BATS_TEST_TMPDIR/big.md"
+  mv "$BATS_TEST_TMPDIR/big.md" "$STUB_CHANGELOG"
+  [ "$(wc -c < "$STUB_CHANGELOG")" -gt 200000 ]
+  run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  grep -q -e "--input " "$LOG"
+  [ "$(wc -c < "$LOG")" -lt 2000 ]
+  jq -r .content "$BODY" | base64 -d > "$BATS_TEST_TMPDIR/sent.md"
+  grep -qx "## \[4.3.0\] — 2026-12-05" "$BATS_TEST_TMPDIR/sent.md"
+  [ "$(wc -c < "$BATS_TEST_TMPDIR/sent.md")" -gt 200000 ]
+  cmp <(grep -v '^## \[4.3.0\]' "$BATS_TEST_TMPDIR/sent.md" | sed '/^$/d') <(sed '/^$/d' "$STUB_CHANGELOG")
 }
 
 @test "an already cut changelog makes no PUT and succeeds" {

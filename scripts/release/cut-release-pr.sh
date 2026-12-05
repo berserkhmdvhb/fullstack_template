@@ -40,16 +40,17 @@ case "$rc" in
     ;;
   *)
     msg="$(cat "$tmp/err")"
-    echo "::error::${msg}"
+    echo "::error::${msg%%$'\n'*}"
     summary "- The changelog was not cut for ${version}: ${msg}. Add entries under \`[Unreleased]\` on \`main\`; the next push re-runs the cut."
     exit 1
     ;;
 esac
 
-gh api -X PUT "repos/${GH_REPO}/contents/CHANGELOG.md" \
-  -f message="docs: cut the changelog for ${version}" \
-  -f content="$(base64 -w0 < "$tmp/CHANGELOG.md")" \
-  -f sha="$blob" \
-  -f branch="$branch" > /dev/null
+# The body goes through a file: the base64 of the real changelog is over one argument's size limit.
+base64 -w0 < "$tmp/CHANGELOG.md" > "$tmp/b64"
+jq -n --arg message "docs: cut the changelog for ${version}" --arg sha "$blob" --arg branch "$branch" \
+  --rawfile content "$tmp/b64" '{message: $message, content: ($content | rtrimstr("\n")), sha: $sha, branch: $branch}' \
+  > "$tmp/body.json"
+gh api -X PUT "repos/${GH_REPO}/contents/CHANGELOG.md" --input "$tmp/body.json" > /dev/null
 echo "::notice::cut the changelog for ${version} on ${branch}"
 summary "- Cut the changelog for ${version} on \`${branch}\`."

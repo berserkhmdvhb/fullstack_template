@@ -69,9 +69,11 @@ jobs:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.rp.outputs.pr != ''
         with:
           persist-credentials: false
       - name: Install the pinned jq
+        if: steps.rp.outputs.pr != ''
         run: scripts/tools.sh install jq
       # `pr` is empty when this run created or updated no release pull request.
       - name: Cut the changelog on the release pull request

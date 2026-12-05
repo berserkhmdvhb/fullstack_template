@@ -113,6 +113,7 @@ def test_both_actions_are_pinned_to_the_reviewed_shas_with_a_version_renovate_re
 def test_the_changelog_is_cut_on_the_release_pr_only_when_one_was_made_or_updated() -> None:
     _mint, _release, checkout, jq, cut = _wf()["jobs"]["release-please"]["steps"]
     assert checkout["uses"] == CHECKOUT_ACTION
+    assert checkout["if"] == jq["if"] == cut["if"]
     assert checkout["with"] == {"persist-credentials": False}
     assert jq["run"] == "scripts/tools.sh install jq"
     assert cut["if"] == "steps.rp.outputs.pr != ''"
