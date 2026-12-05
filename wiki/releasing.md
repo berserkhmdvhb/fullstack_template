@@ -10,7 +10,6 @@ Git tag policy, the release workflow, GitHub release notes, Kubernetes deploymen
 - [Tag Policy](#tag-policy)
 - [Release Workflow](#release-workflow)
 - [Creating a Release](#creating-a-release)
-- [GitHub Release Notes](#github-release-notes)
 - [Kubernetes Deployment](#kubernetes-deployment)
 - [Post-Release](#post-release)
 
@@ -101,7 +100,7 @@ Only `release-assets` waits for the chart: the digests, the deploys (dev, qa, pr
 
 ### Pull request titles
 
-The repository merges by squash only, with the pull request title as the commit title ([GitHub repository settings](./github-repository-settings.md#what-the-script-sets)), so the title is what lands on `main`. [`pr-title.yml`](../.github/workflows/pr-title.yml) checks it is a Conventional Commit, `type(scope)!: subject` with the scope optional and the `!` optional unless the pull request carries the `breaking-change` label ([API lifecycle](./api-lifecycle.md)); the allowed types are the `types` list in that workflow (`build`, `chore`, `ci`, `docs`, `feat`, `fix`, `perf`, `refactor`, `revert`, `style`, `test`). It is a required check of the `main` ruleset ([GitHub repository settings](./github-repository-settings.md#required-status-checks)), so a red title cannot merge, and a pull request labelled `breaking-change` without the `!` cannot cut a minor or patch release. The bots' titles are fixed to `fix(deps): …` ([`renovate.json5`](../renovate.json5), [`dependabot.yml`](../.github/dependabot.yml); the comment in each says why), so a merged dependency update makes the next release a patch release ([Review the release pull request](#3-review-the-release-pull-request)).
+The repository merges by squash only, with the pull request title as the commit title ([GitHub repository settings](./github-repository-settings.md#what-the-script-sets)), so the title is what lands on `main`. [`pr-title.yml`](../.github/workflows/pr-title.yml) checks it is a Conventional Commit, `type(scope)!: subject` with the scope optional and the `!` optional unless the pull request carries the `breaking-change` label ([API lifecycle](./api-lifecycle.md)); the allowed types are the `types` list in that workflow (`build`, `chore`, `ci`, `docs`, `feat`, `fix`, `perf`, `refactor`, `revert`, `style`, `test`). It is a required check of the `main` ruleset ([GitHub repository settings](./github-repository-settings.md#required-status-checks)), so a red title cannot merge, and a pull request labelled `breaking-change` without the `!` cannot cut a minor or patch release. The bots' titles are fixed to `fix(deps): …` ([`renovate.json5`](../renovate.json5), [`dependabot.yml`](../.github/dependabot.yml); the comment in each says why), so a merged dependency update makes the next release a patch release ([Review the release pull request](#2-the-release-pull-request)).
 
 A pull request never reaches `release.yml`: no image is built, pushed, signed or deployed from one.
 
@@ -118,70 +117,39 @@ make test
 make test-coverage
 ```
 
-### 2. Cut the changelog
+### 2. The release pull request
 
-Before merging the release pull request, cut [`CHANGELOG.md`](../CHANGELOG.md) in a pull request of its own:
+[`release-please.yml`](../.github/workflows/release-please.yml) keeps one open release pull request on `main`. It proposes the next version from the commit types since the last release (`fix` a patch, `feat` a minor, `!` or a `BREAKING CHANGE` footer a major; [release-please](https://github.com/googleapis/release-please#how-should-i-write-my-commits)) and bumps only [`.release-please-manifest.json`](../.release-please-manifest.json) and the inert `.release-please-version` ([Versioning](./versioning.md)). It writes no changelog: [`release-please-config.json`](../release-please-config.json) sets `skip-changelog`, so [`CHANGELOG.md`](../CHANGELOG.md) stays the one changelog.
 
-1. rename `## [Unreleased]` to `## [<version>] — <date>`, the version the release pull request proposes (a pre-release, `1.2.3-rc.1`, needs its own heading) and the day you expect to merge it. In an adopted copy, remove the template's version sections (heading and entries) first: its headings would let an uncut version pass;
-2. open a fresh `## [Unreleased]` above it (keep its comment);
-3. nothing else to write: the release workflow's "Write the release notes from the changelog" step fills the draft's notes from the new block.
+Each time release-please creates or updates that pull request, the workflow's "Cut the changelog on the release pull request" step cuts the changelog on its branch. It renames `## [Unreleased]` to `## [<version>] — <date>`, opens a fresh `## [Unreleased]` above it and commits the result with the release App. That commit starts a fresh CI run, so the checks run on the cut file.
 
-Do it first: the release pull request's CI fails until the heading is on `main` (`test_release_versions.py` checks the manifest's version against the changelog's headings), and release-please then refreshes the release pull request. If it is not refreshed (a merge whose commit type the changelog hides, such as `docs`, does not refresh it), add and remove a label on the release pull request (a new event; a re-run replays the old merge commit), or use **Update branch**, where the repository shows it.
-
-### 3. Review the release pull request
-
-[`release-please.yml`](../.github/workflows/release-please.yml) keeps one open release pull request on `main`. It proposes the next version from the commit types since the last release (`fix` a patch, `feat` a minor, `!` or a `BREAKING CHANGE` footer a major; [release-please](https://github.com/googleapis/release-please#how-should-i-write-my-commits)) and bumps only [`.release-please-manifest.json`](../.release-please-manifest.json) and the inert `.release-please-version` ([Versioning](./versioning.md)). It writes no changelog: [`release-please-config.json`](../release-please-config.json) sets `skip-changelog`, so [`CHANGELOG.md`](../CHANGELOG.md) stays the one changelog. Cut the changelog before merging ([step 2](#2-cut-the-changelog)).
+- **An empty `[Unreleased]`** makes the cut step fail with an error, and the pull request stays red. Add entries on `main` through a normal pull request; the next push to `main` re-runs the cut.
+- **The date** is the day of the last cut. Every release-please update cuts again, so it follows the latest push.
+- **No release App** (`RELEASE_APP_ID` unset, as in a fresh adopted copy): the step does not run. Cut by hand in a pull request of its own before you merge the release pull request: rename `## [Unreleased]` to `## [<version>] — <date>` (the version the release pull request proposes) and open a fresh `## [Unreleased]` above it. In an adopted copy, remove the template's version sections first.
 
 The one-time setup (the App, its permissions, the `release` environment and its secret, `RELEASE_APP_ID`, and a `bootstrap-sha` on a repository with history) is in [The release GitHub App](./github-repository-settings.md#the-release-github-app). Until it is done, the workflow is a green run with a notice.
 
-### 4. Merge it
+### 3. Merge it
 
-Merging creates the `v*` tag and a **draft** GitHub Release with the App's token (`draft` and `force-tag-creation` in the config: a draft alone gets no tag until published). A tag made with `GITHUB_TOKEN` would trigger no workflow, so the token comes from the App, and the `release-tags` ruleset lets only that App create, update or delete `v*` tags ([GitHub repository settings](./github-repository-settings.md)): a `git push origin v1.2.3` by the owner is refused.
+Merge the release pull request when `CI OK` is green, or choose **Enable auto-merge** to have GitHub merge it once every required check passes. Merging creates the `v*` tag and a **draft** GitHub Release with the App's token (`draft` and `force-tag-creation` in the config: a draft alone gets no tag until published). A tag made with `GITHUB_TOKEN` would trigger no workflow, so the token comes from the App, and the `release-tags` ruleset lets only that App create, update or delete `v*` tags ([GitHub repository settings](./github-repository-settings.md)): a `git push origin v1.2.3` by the owner is refused.
 
 > **First release: two things to watch.** If the token step fails on `client-id`, or release-please cannot force-push its release branch after a workflow file changed on `main`, see the watch item in [The release GitHub App](./github-repository-settings.md#the-release-github-app) (`app-id`; `permission-workflows: write`).
 
-### 5. Monitor the Run
+### 4. Monitor the Run
 
 Watch the runs in the repository's **Actions** tab. Both must pass:
 
 1. **CI** — the `CI OK` gate (lint, types, tests, security, chart, workflow hardening)
 2. **Release** — `plan`, `images` (every image in [`.github/container-images.yml`](../.github/container-images.yml), built, scanned, checked, signed and attested by `reusable-build.yml`), `digests`, `grant`, `vex` and `deploy`; on a `v*` tag also `chart` and `release-assets` (the order is in the [workflow map](./ci-cd.md#workflow-map) and [Image operations](./ci-cd.md#image-operations))
 
----
+### 5. Publish
 
-## GitHub Release Notes
-
-release-please writes the draft's notes from the commit titles, and `release-assets` attaches the assets to it. After the release run succeeds, edit the notes and publish:
+The release run's "Write the release notes from the changelog" step fills the draft's notes after the assets are uploaded. It writes a header, the tag's `[<version>]` block of [`CHANGELOG.md`](../CHANGELOG.md) and a Verify section. After the release run succeeds:
 
 1. Go to **Releases** in the repository on GitHub
-2. Open the draft for the tag (`v1.2.3`)
-3. Edit the notes, for example into this shape:
-
-```markdown
-## Changes
-
-### New Features
-- ...
-
-### Bug Fixes
-- ...
-
-### Breaking Changes
-- ...
-
-### Security
-- ...
-
-### Kubernetes
-- Updated the Helm chart / `values.<env>.yaml`
-- Added new NetworkPolicy rules
-```
-
-4. Publish it. What an immutable release freezes: the **files** attached to the release and the **tag**. What stays editable: the **title**, the **notes**, and the label **Latest** or **Pre-release**. On the release's edit page, the **Release label** choice offers **None**, **Pre-release** and **Latest** (the wording may differ).
-5. Check it: `gh release verify vX.Y.Z` (with your tag) checks the release's attestation.
-
-> The draft's notes are written by the release workflow's "Write the release notes from the changelog"
-> step, from the matching `[<version>]` block of [`CHANGELOG.md`](../CHANGELOG.md).
+2. Open the draft for the tag (`v1.2.3`) and review the notes
+3. Publish it. What an immutable release freezes: the **files** attached to the release and the **tag**. What stays editable: the **title**, the **notes**, and the label **Latest** or **Pre-release**. On the release's edit page, the **Release label** choice offers **None**, **Pre-release** and **Latest** (the wording may differ).
+4. Check it: `gh release verify vX.Y.Z` (with your tag) checks the release's attestation.
 
 ---
 
