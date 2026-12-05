@@ -408,3 +408,13 @@ jobs:
           fi
           gh release upload "${TAG}" release-assets/* --clobber
           echo "- ${TAG}: $(find release-assets -type f | wc -l) asset(s) on the draft release" >> "$GITHUB_STEP_SUMMARY"
+      - name: Write the release notes from the changelog
+        env:
+          # The plan's value, the one every image was pushed with.
+          IMAGE_TAG: ${{ needs.plan.outputs.image_tag }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "${PRERELEASE}" == "true" ]]; then args+=(--prerelease); fi
+          python3 scripts/release/release_notes.py --version "${TAG#v}" --repo "${GH_REPO}" --tag "${TAG}" --image-tag "${IMAGE_TAG}" "${args[@]}" CHANGELOG.md > "${RUNNER_TEMP}/notes.md"
+          gh release edit "${TAG}" --notes-file "${RUNNER_TEMP}/notes.md"

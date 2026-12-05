@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""Write a release's notes from its CHANGELOG.md block.
+
+Usage: release_notes.py --version V --repo R --tag T --image-tag I [--prerelease] FILE > notes.md
+Exit 0 written, 2 refused (message on stderr).
+"""
+
+# ruff: noqa: EM102, TRY003, T201, PLR0913 - the messages are the CLI's output, kept next to their checks
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+EXIT_REFUSED = 2
+LINK = re.compile(r"\]\(([^)\s]*)")
+CODE_SPAN = re.compile(r"(`+)(?:(?!\1).)+?\1")
+FENCE = re.compile(r"\s{0,3}(`{3,}|~{3,})")
+
+
+class NotesError(Exception):
+    """The notes cannot be written; the message names why."""
+
+
+def _block(changelog: str, version: str) -> list[str]:
+    lines = changelog.splitlines()
+    head = re.compile(rf"## \[{re.escape(version)}\](?: |$)")
+    start = next((i for i, ln in enumerate(lines) if head.match(ln)), None)
+    if start is None:
+        raise NotesError(f"CHANGELOG.md has no [{version}] section")
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## [")), len(lines))
+    body = lines[start + 1 : end]
+    if not any(ln.strip() for ln in body):
+        raise NotesError(f"CHANGELOG.md's [{version}] section is empty")
+    return body
+
+
+def _rewrite(text: str, base: str, tag: str) -> str:
+    def target(m: re.Match[str]) -> str:
+        t = m.group(1)
+        if t.startswith("#"):
+            return f"]({base}/{tag}/CHANGELOG.md{t}"
+        if not t or t.startswith(("http", "mailto:")):
+            return m.group(0)
+        return f"]({base}/{tag}/{t.removeprefix('./')}"
+
+    return LINK.sub(target, text)
+
+
+def _links(lines: list[str], repo: str, tag: str) -> list[str]:
+    base = f"https://github.com/{repo}/blob"
+    out: list[str] = []
+    fence = ""
+    for ln in lines:
+        m = FENCE.match(ln)
+        if fence:
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence):
+                fence = ""
+            out.append(ln)
+        elif m:
+            fence = m.group(1)
+            out.append(ln)
+        else:
+            parts: list[str] = []
+            pos = 0
+            for span in CODE_SPAN.finditer(ln):
+                parts.append(_rewrite(ln[pos : span.start()], base, tag))
+                parts.append(span.group(0))
+                pos = span.end()
+            parts.append(_rewrite(ln[pos:], base, tag))
+            out.append("".join(parts))
+    return out
+
+
+def notes(
+    changelog: str, version: str, *, repo: str, tag: str, image_tag: str, prerelease: bool
+) -> str:
+    body = "\n".join(_links(_block(changelog, version), repo, tag)).strip("\n")
+    channel = "pre-release" if prerelease else "final release"
+    text = (
+        f"**Tag:** `{tag}` · **Channel:** {channel}\n"
+        f"**Image tag:** `{image_tag}` — the same tag for every image of the release; "
+        "`provenance.md`, attached below, lists each image's signed digest.\n\n"
+        f"{body}\n\n## Verify\n\n"
+        f"- `gh release verify {tag} -R {repo}` checks the release's attestation.\n"
+        "- Each image's digest, signature and provenance: "
+        "see `provenance.md` attached to this release.\n"
+    )
+    return text.rstrip() + "\n"
+
+
+def main() -> int:
+    p = argparse.ArgumentParser()
+    p.add_argument("--version", required=True)
+    p.add_argument("--repo", required=True)
+    p.add_argument("--tag", required=True)
+    p.add_argument("--image-tag", required=True)
+    p.add_argument("--prerelease", action="store_true")
+    p.add_argument("file", type=Path)
+    a = p.parse_args()
+    try:
+        out = notes(
+            a.file.read_text(encoding="utf-8"),
+            a.version,
+            repo=a.repo,
+            tag=a.tag,
+            image_tag=a.image_tag,
+            prerelease=a.prerelease,
+        )
+    except NotesError as e:
+        print(e, file=sys.stderr)
+        return EXIT_REFUSED
+    sys.stdout.write(out)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
