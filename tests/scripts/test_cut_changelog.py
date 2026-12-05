@@ -97,7 +97,8 @@ def test_cutting_the_real_changelog_only_adds_the_heading() -> None:
     i = lines.index("## [99.0.0] — 2099-01-01")
     assert "-->" in lines[i - 2]
     assert lines[i - 1] == lines[i + 1] == ""
-    assert lines[i - 2].strip() and lines[i + 2].strip()
+    assert lines[i - 2].strip()
+    assert lines[i + 2].strip()
     del lines[i : i + 2]
     assert "\n".join(lines) == text
     with pytest.raises(AlreadyCut):

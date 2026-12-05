@@ -14,7 +14,9 @@ import sys
 from pathlib import Path
 
 EXIT_REFUSED = 2
-LINK = re.compile(r"(!?)(\[[^\]]*)\]\(([^)\s]*)")
+# A link target is found by its "](": a link's text can hold a code span with brackets, which
+# splits the line before the rewrite sees it. Only an image ("![alt](...)") needs its opening.
+LINK = re.compile(r"(?:(!)\[[^\]]*)?\]\(([^)\s]*)")
 REF_DEF = re.compile(r"^(\s{0,3}\[[^\]]+\]:\s*<?)([^\s>]*)")
 SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
 CODE_SPAN = re.compile(r"(`+)(?:(?!\1).)+?\1")
@@ -49,8 +51,8 @@ def _target(t: str, base: str, tag: str, *, image: bool = False) -> str:
 
 def _rewrite(text: str, base: str, tag: str) -> str:
     def link(m: re.Match[str]) -> str:
-        image = bool(m.group(1)) and not m.group(3).startswith("#")
-        return f"{m.group(1)}{m.group(2)}]({_target(m.group(3), base, tag, image=image)}"
+        head = m.group(0)[: m.start(2) - m.start(0)]
+        return head + _target(m.group(2), base, tag, image=m.group(1) is not None)
 
     return LINK.sub(link, text)
 

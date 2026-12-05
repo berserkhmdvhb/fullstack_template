@@ -60,6 +60,11 @@ def test_the_version_heading_must_match_exactly() -> None:
         ("[a](ftp://e.com/p)", "[a](ftp://e.com/p)"),
         ("![i](docs/a.png)", "![i](https://github.com/o/r/raw/v1.2.3/docs/a.png)"),
         ("![i](https://e.com/a.png)", "![i](https://e.com/a.png)"),
+        (
+            "[`[4.2.0]` list](#420)",
+            "[`[4.2.0]` list](https://github.com/o/r/blob/v1.2.3/CHANGELOG.md#420)",
+        ),
+        ("[a `b` c](wiki/x.md)", "[a `b` c](https://github.com/o/r/blob/v1.2.3/wiki/x.md)"),
     ],
 )
 def test_link_rewrites(src: str, want: str) -> None:
@@ -75,7 +80,9 @@ def test_reference_definitions_are_rewritten() -> None:
 
 
 def test_a_blank_line_separates_the_tag_and_image_tag_lines() -> None:
-    assert _one("- x").startswith("**Tag:** `v1.2.3` · **Channel:** final release\n\n**Image tag:**")
+    assert _one("- x").startswith(
+        "**Tag:** `v1.2.3` · **Channel:** final release\n\n**Image tag:**"
+    )
 
 
 def test_fenced_code_is_untouched() -> None:
