@@ -9,6 +9,8 @@ All notable changes to this project, following [Keep a Changelog](https://keepac
 <!-- Future changes accumulate here. When cutting a release, rename this heading to the
      version + date and open a fresh [Unreleased] above it (see wiki/releasing.md). -->
 
+## [4.3.0] — 2026-12-05
+
 ### Changed
 
 - **The release pull request cuts its own changelog, and the draft release's notes are written from the changelog block.** A release no longer needs a cut pull request or hand-pasted notes: merge the release pull request (or enable auto-merge), and the release run fills the draft. `wiki/release-notes-template.md` is retired. See [Creating a Release](./wiki/releasing.md#creating-a-release).
