@@ -18,7 +18,9 @@ FILE = "release-please.yml"
 BASH: str = shutil.which("bash") or "/usr/bin/bash"
 MINT_ACTION = "actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510"
 RP_ACTION = "googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7"
+CHECKOUT_ACTION = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
 APP_OUTPUT = "${{ steps.app.outputs.token }}"
+TOKEN_READERS = 2  # the release-please step and the cut step
 
 
 def _wf() -> dict[str, Any]:
@@ -69,8 +71,8 @@ def test_without_the_app_the_run_is_a_green_notice(tmp_path: Path) -> None:
     assert "release-please was skipped" in summary.read_text(encoding="utf-8")
 
 
-def test_release_please_gets_the_app_token_and_nothing_else_reads_it() -> None:
-    mint, release = _wf()["jobs"]["release-please"]["steps"]
+def test_release_please_gets_the_app_token_and_only_it_and_the_cut_read_it() -> None:
+    mint, release, _checkout, _jq, cut = _wf()["jobs"]["release-please"]["steps"]
     assert mint["uses"] == MINT_ACTION
     assert mint["with"] == {
         "client-id": "${{ vars.RELEASE_APP_ID }}",
@@ -89,7 +91,9 @@ def test_release_please_gets_the_app_token_and_nothing_else_reads_it() -> None:
         if name != APP_OUTPUT:
             assert (REPO / name).is_file(), name
     text = _text()
-    assert text.count("steps.app.outputs") == 1
+    assert release["id"] == "rp"
+    assert cut["env"]["GH_TOKEN"] == APP_OUTPUT
+    assert text.count("steps.app.outputs") == TOKEN_READERS
     assert "github.token" not in text
     assert "GITHUB_TOKEN }}" not in text
     assert "secrets.RELEASE_APP_PRIVATE_KEY" in text
@@ -99,4 +103,24 @@ def test_release_please_gets_the_app_token_and_nothing_else_reads_it() -> None:
 def test_both_actions_are_pinned_to_the_reviewed_shas_with_a_version_renovate_reads() -> None:
     assert unpinned_uses(WORKFLOWS / FILE) == []
     uses = [line.split("uses:", 1)[1].strip() for line in _text().splitlines() if "uses:" in line]
-    assert uses == [f"{MINT_ACTION} # v3.3.0", f"{RP_ACTION} # v5.0.0"]
+    assert uses == [
+        f"{MINT_ACTION} # v3.3.0",
+        f"{RP_ACTION} # v5.0.0",
+        f"{CHECKOUT_ACTION} # v7.0.1",
+    ]
+
+
+def test_the_changelog_is_cut_on_the_release_pr_only_when_one_was_made_or_updated() -> None:
+    _mint, _release, checkout, jq, cut = _wf()["jobs"]["release-please"]["steps"]
+    assert checkout["uses"] == CHECKOUT_ACTION
+    assert checkout["with"] == {"persist-credentials": False}
+    assert jq["run"] == "scripts/tools.sh install jq"
+    assert cut["if"] == "steps.rp.outputs.pr != ''"
+    assert cut["env"] == {
+        "GH_TOKEN": APP_OUTPUT,
+        "GH_REPO": "${{ github.repository }}",
+        "RELEASE_PR": "${{ steps.rp.outputs.pr }}",
+    }
+    assert "bash scripts/release/cut-release-pr.sh" in cut["run"]
+    assert "${{" not in cut["run"]
+    assert (REPO / "scripts/release/cut-release-pr.sh").is_file()
