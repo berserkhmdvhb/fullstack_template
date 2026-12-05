@@ -498,10 +498,10 @@ applied_state() {
 @test "merges are squash-only, with the pull request title as the commit title" {
   run "$SCRIPT" --repo o/r --vars-file "$VARS"
   [ "$status" -eq 0 ]
-  [[ "$output" == *'{"allow_squash_merge":true,"allow_merge_commit":false,"allow_rebase_merge":false,"squash_merge_commit_title":"PR_TITLE","squash_merge_commit_message":"PR_BODY"}'* ]]
+  [[ "$output" == *'{"allow_squash_merge":true,"allow_merge_commit":false,"allow_rebase_merge":false,"squash_merge_commit_title":"PR_TITLE","squash_merge_commit_message":"PR_BODY","allow_auto_merge":true,"allow_update_branch":true}'* ]]
   run "$SCRIPT" --repo o/r --vars-file "$VARS" --apply
   [ "$status" -eq 0 ]
-  grep -q 'BODY {"allow_squash_merge":true,"allow_merge_commit":false,"allow_rebase_merge":false,"squash_merge_commit_title":"PR_TITLE"' "$LOG"
+  grep -q 'BODY {"allow_squash_merge":true,"allow_merge_commit":false,"allow_rebase_merge":false,"squash_merge_commit_title":"PR_TITLE","squash_merge_commit_message":"PR_BODY","allow_auto_merge":true,"allow_update_branch":true}' "$LOG"
 }
 
 @test "refused Dependabot settings are skipped, summarised, and exit 3" {
