@@ -9,6 +9,12 @@ All notable changes to this project, following [Keep a Changelog](https://keepac
 <!-- Future changes accumulate here. When cutting a release, rename this heading to the
      version + date and open a fresh [Unreleased] above it (see wiki/releasing.md). -->
 
+## [4.2.1] — 2026-12-05
+
+### Upgrading
+
+- **4.2.0 shipped no images, so take 4.2.1 instead, and read the [`[4.2.0]` Upgrading list](#420--2026-12-04) first.** Its release run failed the vulnerability gate on the OpenSSL CVEs below; 4.2.1 carries all of 4.2.0's changes.
+
 ### Security
 
 - **OpenSSL CVE-2026-107493, CVE-2026-107494, CVE-2026-107496, CVE-2026-121482, CVE-2026-124709, CVE-2026-84786, CVE-2026-88823, CVE-2026-95691 and CVE-2026-95692 (High) are fixed in the backend and frontend images, before their distroless bases ship the fix.** The bases' `libssl3t64` is `3.5.7-1~deb13u3`, and the blocking Grype gate failed on it: the 4.2.0 tag's backend and frontend images failed the gate, so 4.2.0 shipped no images. Both `DEBIAN_FIXES` lists now carry `libssl3t64` at Debian's `3.5.10-1~deb13u1`. **Nothing to do when adopting.** See [Containerization](./wiki/containerization.md#debian-fixes-the-base-has-not-shipped-yet).
