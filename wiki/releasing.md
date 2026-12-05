@@ -121,10 +121,11 @@ make test-coverage
 
 [`release-please.yml`](../.github/workflows/release-please.yml) keeps one open release pull request on `main`. It proposes the next version from the commit types since the last release (`fix` a patch, `feat` a minor, `!` or a `BREAKING CHANGE` footer a major; [release-please](https://github.com/googleapis/release-please#how-should-i-write-my-commits)) and bumps only [`.release-please-manifest.json`](../.release-please-manifest.json) and the inert `.release-please-version` ([Versioning](./versioning.md)). It writes no changelog: [`release-please-config.json`](../release-please-config.json) sets `skip-changelog`, so [`CHANGELOG.md`](../CHANGELOG.md) stays the one changelog.
 
-Each time release-please creates or updates that pull request, the workflow's "Cut the changelog on the release pull request" step cuts the changelog on its branch. It renames `## [Unreleased]` to `## [<version>] — <date>`, opens a fresh `## [Unreleased]` above it and commits the result with the release App. That commit starts a fresh CI run, so the checks run on the cut file.
+`always-update` is set in the config, so every push to `main` rebuilds the release pull request from `main`, even one that changes nothing in its body (a `docs:` or `chore:` push), and the workflow's "Cut the changelog on the release pull request" step cuts the changelog on its branch. It renames `## [Unreleased]` to `## [<version>] — <date>`, opens a fresh `## [Unreleased]` above it and commits the result with the release App. That commit starts a fresh CI run, so the checks run on the cut file.
 
 - **An empty `[Unreleased]`** makes the cut step fail with an error, and the pull request stays red. Add entries on `main` through a normal pull request; the next push to `main` re-runs the cut.
-- **The date** is the day of the last cut. Every release-please update cuts again, so it follows the latest push.
+- **A failed cut** (a failed commit, say) is retried by the next push to `main`, or by re-running the release-please workflow run.
+- **The date** is the day of the last cut. Every push to `main` cuts again, so it follows the latest push.
 - **No release App** (`RELEASE_APP_ID` unset, as in a fresh adopted copy): the step does not run. Cut by hand in a pull request of its own before you merge the release pull request: rename `## [Unreleased]` to `## [<version>] — <date>` (the version the release pull request proposes) and open a fresh `## [Unreleased]` above it. In an adopted copy, remove the template's version sections first.
 
 The one-time setup (the App, its permissions, the `release` environment and its secret, `RELEASE_APP_ID`, and a `bootstrap-sha` on a repository with history) is in [The release GitHub App](./github-repository-settings.md#the-release-github-app). Until it is done, the workflow is a green run with a notice.
@@ -144,7 +145,7 @@ Watch the runs in the repository's **Actions** tab. Both must pass:
 
 ### 5. Publish
 
-The release run's "Write the release notes from the changelog" step fills the draft's notes after the assets are uploaded. It writes a header, the tag's `[<version>]` block of [`CHANGELOG.md`](../CHANGELOG.md) and a Verify section. After the release run succeeds:
+The release run's "Write the release notes from the changelog" step fills the draft's notes after the assets are uploaded. It writes a header, the tag's `[<version>]` block of [`CHANGELOG.md`](../CHANGELOG.md) and a Verify section. Re-running the release run's `release-assets` job rewrites the draft's notes from the changelog, replacing any edit made on the draft, so edit the changelog, not the draft. After the release run succeeds:
 
 1. Go to **Releases** in the repository on GitHub
 2. Open the draft for the tag (`v1.2.3`) and review the notes

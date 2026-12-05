@@ -71,6 +71,7 @@ def test_release_please_creates_a_draft_and_still_creates_the_tag() -> None:
     # release-assets uploads to a draft; immutable releases refuse assets once published.
     config = _config()
     assert config["draft"] is True
+    assert config["always-update"] is True  # every push rebuilds the release PR, so the cut always runs
     assert config["force-tag-creation"] is True  # a draft alone creates no tag, so no release run
     # Not release-please's `prerelease`, which also marks every 0.x release; release-assets sets it.
     assert "prerelease" not in config
