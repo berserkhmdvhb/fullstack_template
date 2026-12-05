@@ -9,6 +9,14 @@ All notable changes to this project, following [Keep a Changelog](https://keepac
 <!-- Future changes accumulate here. When cutting a release, rename this heading to the
      version + date and open a fresh [Unreleased] above it (see wiki/releasing.md). -->
 
+### Changed
+
+- **The release pull request cuts its own changelog, and the draft release's notes are written from the changelog block.** A release no longer needs a cut pull request or hand-pasted notes: merge the release pull request (or enable auto-merge), and the release run fills the draft. `wiki/release-notes-template.md` is retired. See [Creating a Release](./wiki/releasing.md#creating-a-release).
+
+### Upgrading
+
+- **Re-run `scripts/github-settings.sh --apply`** to turn on auto-merge and the Update branch button. In an adopted copy, the cut runs only when the release App is configured; without it, cut the changelog by hand.
+
 ## [4.2.1] — 2026-12-05
 
 ### Upgrading
@@ -41,12 +49,12 @@ All notable changes to this project, following [Keep a Changelog](https://keepac
 
 ### Upgrading
 
-- **Before taking this, give `CHANGELOG.md` a `## [<version>]` heading for your `.release-please-manifest.json` version.** A new test fails without it (`0.0.0`, an adopted copy's reset manifest, is exempt), and it needs the file to exist. Add the heading for the manifest's version by hand (in an adopted copy, remove the template's version sections first); later releases follow [Creating a Release](./wiki/releasing.md#2-cut-the-changelog), step 2.
+- **Before taking this, give `CHANGELOG.md` a `## [<version>]` heading for your `.release-please-manifest.json` version.** A new test fails without it (`0.0.0`, an adopted copy's reset manifest, is exempt), and it needs the file to exist. Add the heading for the manifest's version by hand (in an adopted copy, remove the template's version sections first); later releases follow [Creating a Release](./wiki/releasing.md#2-the-release-pull-request), step 2.
 - **The `checkov` leg can now fail the run, and it opens code scanning alerts.** A Checkov tool error fails the leg and, through `security`, `CI OK`; before, the leg read it as "0 resources, skipped" (so a broken scan stayed green). The first accepted run opens an alert per remaining failed check (20 on this template, after the exclusions in `scan-iac.sh`). If the leg fails on your runner, read its log: the cause is printed. A chart must render with its default values and without a download: commit its dependencies under its `charts/` folder, or leave it out with a `CK_SKIP_PATHS` entry and a reason. Add nothing to your workflows: the leg installs Helm itself; on a laptop, `infra/security/local/scan-iac.sh` needs the default Helm (`scripts/tools.sh install`) to scan the charts.
 
 ### Changed
 
-- **The release pull request's CI fails until the changelog is cut.** A test compares the manifest's version with the changelog's headings, and cutting the changelog is a step of its own before the merge ([Creating a Release](./wiki/releasing.md#2-cut-the-changelog); [Upgrading](./wiki/template-upgrades.md#upgrading)). Until the changelog is cut, take the Upgrading step above.
+- **The release pull request's CI fails until the changelog is cut.** A test compares the manifest's version with the changelog's headings, and cutting the changelog is a step of its own before the merge ([Creating a Release](./wiki/releasing.md#2-the-release-pull-request); [Upgrading](./wiki/template-upgrades.md#upgrading)). Until the changelog is cut, take the Upgrading step above.
 
 - **The README names the image scanners, and the release guide says which changes need a deploy and when to switch deploys on.** Syft, Grype and Grant are named with when they run; the Kyverno note says what is left to the cluster admin ([Releasing](./wiki/releasing.md#deploys-and-their-switches)). Nothing to do when adopting.
 

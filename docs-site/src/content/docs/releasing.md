@@ -18,16 +18,18 @@ flowchart LR
 
 1. **Titles drive it.** Each pull request title is a Conventional Commit, checked by `pr-title.yml`; its type picks
    the next version, and a breaking change moves the major one.
-2. **The release pull request.** On each push to `main`, release-please updates one pull request with the next
-   version. Cut the changelog in a pull request of its own first, or the release pull request's CI stays red
-   ([Creating a release](../../../../wiki/releasing.md#2-cut-the-changelog)); then merge it when you want a release.
+2. **The release pull request.** On each push to `main`, release-please rebuilds one pull request with the next
+   version, and the workflow cuts again `CHANGELOG.md` on its branch (an empty `[Unreleased]` leaves it red)
+   ([Creating a release](../../../../wiki/releasing.md#2-the-release-pull-request)). Merge it, or enable
+   auto-merge, when you want a release.
 3. **The tag.** The merge creates the `v*` tag and a draft release, with the token of a GitHub App that only it
    holds; a tag ruleset lets no one else create a `v*` tag.
 4. **The build.** The tag runs the release workflow: the images are built, scanned, signed and attested, and the
    chart is packaged, pushed and signed beside them.
 5. **The deploys.** Dev, then qa, then production, by digest, with production behind its environment's reviewer.
-6. **Publish.** The draft gets the SBOMs, the VEX, the licence report, the digests and the provenance list. Edit the
-   notes and publish it by hand once the run is green; releases are immutable after that.
+6. **Publish.** The draft gets the SBOMs, the VEX, the licence report, the digests and the provenance list, and its
+   notes are written from the changelog block. Review the notes and publish it by hand once the run is green;
+   releases are immutable after that.
 
 :::note[Pre-releases]
 A `Release-As` footer with a pre-release version on a pull request makes the next release a pre-release. Its tag
@@ -42,6 +44,6 @@ deploys dev and qa, never production, and its images do not move `latest`.
   [post-release checks](../../../../wiki/releasing.md#post-release).
 - [Versioning](../../../../wiki/versioning.md): how the version is derived from the tag.
 - [The release GitHub App](../../../../wiki/github-repository-settings.md#the-release-github-app): its one-time setup.
-- [Release notes template](../../../../wiki/release-notes-template.md) and [Changelog](../../../../CHANGELOG.md).
+- [Changelog](../../../../CHANGELOG.md): the release workflow writes the draft release's notes from its block.
 - Decisions: [the release flow](../../../../wiki/adr/0023-release-flow.md) and
   [the signed chart](../../../../wiki/adr/0024-signed-chart-from-its-own-workflow.md).

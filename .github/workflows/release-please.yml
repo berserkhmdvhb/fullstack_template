@@ -8,6 +8,8 @@ name: Release please
 # repository variable RELEASE_APP_ID and its private key the `release` environment secret
 # RELEASE_APP_PRIVATE_KEY (wiki/github-repository-settings.md#the-release-github-app). Without the variable
 # (a fresh copy) the run stays green and a notice says release-please was skipped.
+# The same job then cuts CHANGELOG.md on the release pull request's branch (scripts/release/cut-release-pr.sh), so
+# no hand-made cut pull request is needed.
 on:
   push:
     branches: [main]
@@ -47,7 +49,7 @@ jobs:
       contents: read
     steps:
       # The token is scoped to this repository and to the three permissions release-please uses, and is
-      # revoked when the job ends. Only the next step reads it.
+      # revoked when the job ends. Only the next step and the changelog cut read it.
       - name: Mint the release App token
         id: app
         uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
@@ -60,8 +62,26 @@ jobs:
           permission-pull-requests: write
           permission-issues: write
       - name: Open the release pull request, or tag and draft the release
+        id: rp
         uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         with:
           token: ${{ steps.app.outputs.token }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.rp.outputs.pr != ''
+        with:
+          persist-credentials: false
+      - name: Install the pinned jq
+        if: steps.rp.outputs.pr != ''
+        run: scripts/tools.sh install jq
+      # `pr` is empty when this run created or updated no release pull request.
+      - name: Cut the changelog on the release pull request
+        if: steps.rp.outputs.pr != ''
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_PR: ${{ steps.rp.outputs.pr }}
+        run: |
+          PATH="$PWD/.tools/bin:$PATH"
+          bash scripts/release/cut-release-pr.sh

@@ -168,9 +168,12 @@ def test_release_assets_only_ever_create_or_extend_a_draft() -> None:
     assert "--draft" in text
     assert "--verify-tag" in text
     assert "gh release upload" in text
-    # The one edit sets only the pre-release flag: it can never publish or retitle the draft.
+    # The edits set only the pre-release flag and the notes: never publish or retitle the draft.
     edits = [ln.strip() for ln in text.splitlines() if "gh release edit" in ln]
-    assert edits == ['gh release edit "${TAG}" --prerelease="${pre}"']
+    assert edits == [
+        'gh release edit "${TAG}" --prerelease="${pre}"',
+        'gh release edit "${TAG}" --notes-file "${RUNNER_TEMP}/notes.md"',
+    ]
     assert "--draft=false" not in text
     assert "--latest" not in text
     assert "::error::" in text  # a published release is refused with a message
@@ -319,6 +322,74 @@ def test_a_failing_release_listing_fails_the_step_instead_of_looking_like_no_rel
     assert code != 0
     assert "gh release create" not in calls
     assert "gh release upload" not in calls
+
+
+NOTES_STEP = "Write the release notes from the changelog"
+NOTES_CHANGELOG = "## [Unreleased]\n\n## [1.0.0] - 2026-01-01\n\n- a [link](#x)\n"
+
+
+def _run_notes(
+    tmp_path: Path, changelog: str, *, prerelease: str = "false"
+) -> tuple[int, str, str]:
+    step = next(s for s in _assets()["steps"] if s.get("name") == NOTES_STEP)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    gh = bin_dir / "gh"
+    gh.write_text(GH_STUB)
+    gh.chmod(0o755)
+    script = tmp_path / "scripts" / "release" / "release_notes.py"
+    script.parent.mkdir(parents=True)
+    shutil.copy(REPO / "scripts" / "release" / "release_notes.py", script)
+    (tmp_path / "CHANGELOG.md").write_text(changelog)
+    env = {
+        "PATH": f"{bin_dir}:/usr/bin:/bin",
+        "CALLS": str(tmp_path / "calls"),
+        "GH_REPO": "o/r",
+        "TAG": "v1.0.0",
+        "IMAGE_TAG": "1.0.0-prod-abc1234",
+        "PRERELEASE": prerelease,
+        "RUNNER_TEMP": str(tmp_path),
+    }
+    done = subprocess.run(
+        [BASH, "-e", "-c", step["run"]],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    calls = (tmp_path / "calls").read_text() if (tmp_path / "calls").exists() else ""
+    return done.returncode, done.stderr, calls
+
+
+def test_the_notes_step_follows_the_upload_and_has_no_expression_in_its_script() -> None:
+    names = [s.get("name") for s in _assets()["steps"]]
+    assert names.index(NOTES_STEP) > names.index("Upload to the draft release")
+    step = _assets()["steps"][names.index(NOTES_STEP)]
+    assert "${{" not in step["run"]
+    assert step["env"]["IMAGE_TAG"] == "${{ needs.plan.outputs.image_tag }}"
+
+
+@pytest.mark.parametrize("prerelease", ["false", "true"])
+def test_the_notes_step_edits_the_release_with_the_generated_file(
+    tmp_path: Path, prerelease: str
+) -> None:
+    code, _, calls = _run_notes(tmp_path, NOTES_CHANGELOG, prerelease=prerelease)
+    assert code == 0
+    assert f"gh release edit v1.0.0 --notes-file {tmp_path}/notes.md" in calls
+    text = (tmp_path / "notes.md").read_text()
+    assert "blob/v1.0.0/CHANGELOG.md#x" in text
+    assert "`1.0.0-prod-abc1234`" in text
+    assert ("pre-release" if prerelease == "true" else "final release") in text
+
+
+def test_the_notes_step_fails_before_any_edit_when_the_changelog_has_no_block(
+    tmp_path: Path,
+) -> None:
+    code, err, calls = _run_notes(tmp_path, "## [Unreleased]\n\n## [0.9.0] - d\n\n- x\n")
+    assert code != 0
+    assert "no [1.0.0] section" in err
+    assert "gh release edit" not in calls
 
 
 def test_steps_that_pipe_commands_fail_on_the_first_failing_stage() -> None:
